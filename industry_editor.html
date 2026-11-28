@@ -613,8 +613,11 @@ map.getContainer().addEventListener('mousedown', (e) => {
   e.preventDefault(); e.stopPropagation();
   map.dragging.disable();
   const start = map.mouseEventToLatLng(e);
+  // Must share the track's canvas: a second canvas would stay on top of the map
+  // after the rectangle is removed and swallow every later click and hover.
   drag = {start, x: e.clientX, y: e.clientY,
-          rect: L.rectangle([start, start], {color: '#e00000', weight: 1, dashArray: '4', interactive: false}).addTo(map)};
+          rect: L.rectangle([start, start],
+            {renderer, color: '#e00000', weight: 1, dashArray: '4', interactive: false}).addTo(map)};
 }, true);
 document.addEventListener('mousemove', (e) => {
   if (drag) drag.rect.setBounds(L.latLngBounds(drag.start, map.mouseEventToLatLng(e)));
