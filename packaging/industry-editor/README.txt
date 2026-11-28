@@ -105,6 +105,7 @@ Search               a section number, or part of an industry name or tag
 Track opacity        fade the track
 Track thickness      thicker or thinner lines (turn down in tight yards)
 Segment hash marks   a tick where each segment meets the next (zoomed in)
+Mileposts            show mileposts and named markers
 Signals              show signals (Absolute / Intermediate)
 Industry tags        labels, shown when zoomed in
 Dark mode            dark background

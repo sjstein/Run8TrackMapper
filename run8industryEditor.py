@@ -28,7 +28,7 @@ import ind_file
 from config_parser import ConfigError, TileBasedConfig, parse_config
 from explore_signalHeadDb import SignalDatabase
 from explore_trackdb import TrackDatabase
-from region_extractor import extract_sections, extract_signals
+from region_extractor import extract_mileposts, extract_sections, extract_signals
 
 APP_DIR = Path(__file__).resolve().parent
 PAGE_FILE = APP_DIR / "industry_editor.html"
@@ -107,7 +107,21 @@ class TrackStore:
         self.colors = config.colors
         self._cache = {}
         self._signals = {}
+        self._mileposts = {}
         self._lock = threading.Lock()
+
+    def mileposts_json(self, prefix):
+        """Serialized [{y, x, label}] for a region ([] if it has no milepost file)."""
+        with self._lock:
+            if prefix not in self._mileposts:
+                database = self.regions[prefix].milepost_database
+                posts = []
+                if database.exists():
+                    # In tile mode the extractor puts world x in .lat and world y in .lon.
+                    posts = [{"y": round(m.lon, 2), "x": round(m.lat, 2), "label": m.label}
+                             for m in extract_mileposts(str(database), None, self.tile)]
+                self._mileposts[prefix] = json.dumps(posts, separators=(",", ":")).encode()
+            return self._mileposts[prefix]
 
     def signals_json(self, prefix):
         """Serialized signal masts for a region ([] for dark territory)."""
@@ -276,13 +290,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(403, "Session expired - reload the page")
             if url.path == "/api/state":
                 return self._json(self.server.state)
-            if url.path in ("/api/track", "/api/signals"):
+            tracks = self.server.tracks
+            layers = {"/api/track": tracks.sections_json, "/api/signals": tracks.signals_json,
+                      "/api/mileposts": tracks.mileposts_json}
+            if url.path in layers:
                 prefix = int(query.get("prefix", ""))
-                tracks = self.server.tracks
                 if prefix not in tracks.regions:
                     return self._error(404, "Unknown region")
-                read = tracks.sections_json if url.path == "/api/track" else tracks.signals_json
-                return self._send(200, read(prefix))
+                return self._send(200, layers[url.path](prefix))
             if url.path == "/api/browse":
                 return self._json(browse(query.get("dir"), self.server.browse_dir))
             return self._error(404, "Not found")

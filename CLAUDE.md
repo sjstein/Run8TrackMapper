@@ -770,6 +770,9 @@ python run8industryEditor.py <config.ini> [--industry-file FILE] [--port 8010] [
 - Optional **Signals** overlay (off by default, Absolute/Intermediate filter): the Mapper's
   circle+T glyph without live aspects, using `[signals]` and the `[colors] signal_*` settings.
   The segment tooltip appears after 1.5 s (`TOOLTIP_DELAY_MS`).
+- Optional **Mileposts** overlay (off by default): `extract_mileposts` over each region's
+  `MilepostDatabase.r8` (`/api/mileposts`), drawn in view at zoom >= `MILEPOST_MIN_ZOOM`.
+  Only the editor shows mileposts; the Mapper still does not.
 - Touching segments get different shades (`assign_shades`, endpoint adjacency).
 - Optional **segment hash marks** (`findJoints` / `drawHashMarks`): a tick where two
   `next`-linked sections meet, drawn only in view and at zoom >= `HASH_MIN_ZOOM`.

@@ -84,6 +84,10 @@ td a{ color:var(--accent); cursor:pointer; }
 .tag-label{ color:#0a7a0a; font-weight:bold; font-size:12px; white-space:nowrap; cursor:pointer;
   text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff; }
 .tag-label.active{ color:#c2410c; font-size:14px; }
+.milepost-label{ pointer-events:none; white-space:nowrap; font-size:11px; color:#333;
+  margin:-7px 0 0 7px; text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff; }
+html[data-theme="dark"] .milepost-label{ color:#eee;
+  text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000; }
 
 #modal{ position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:5000; display:none;
   align-items:center; justify-content:center; }
@@ -126,6 +130,7 @@ td a{ color:var(--accent); cursor:pointer; }
     <label><input type="checkbox" id="opt-hash"> Segment hash marks</label>
     <label><input type="checkbox" id="opt-industries" checked> Colour industry tracks</label>
     <label><input type="checkbox" id="opt-labels" checked> Industry tags (zoomed in)</label>
+    <label><input type="checkbox" id="opt-mileposts"> Mileposts</label>
     <label><input type="checkbox" id="opt-signals"> Signals</label>
     <div id="signal-types" style="display:none;margin-left:20px">
       <label><input type="checkbox" id="sig-absolute" checked> Absolute</label>
@@ -455,6 +460,48 @@ function drawHashMarks() {
 }
 map.on('moveend', drawHashMarks);
 
+// ---------------------------------------------------------------- mileposts
+// A dot and its label for each post in view. Neither takes mouse events, so they
+// never get in the way of picking track.
+const MILEPOST_MIN_ZOOM = -4;      // further out the labels would pile up
+const mileposts = new Map();       // prefix -> [{y, x, label}] (null while loading)
+const milepostLayer = L.layerGroup().addTo(map);
+
+function drawMileposts() {
+  milepostLayer.clearLayers();
+  if (!$('opt-mileposts').checked || map.getZoom() < MILEPOST_MIN_ZOOM) return;
+  const view = map.getBounds().pad(0.1);
+  for (const posts of mileposts.values())
+    for (const post of posts || []) {
+      const at = L.latLng(post.y, post.x);
+      if (!view.contains(at)) continue;
+      milepostLayer.addLayer(L.circleMarker(at, {renderer, radius: 3, weight: 1, color: '#000000',
+        fillColor: '#ffffff', fillOpacity: 1, interactive: false}));
+      milepostLayer.addLayer(L.marker(at, {interactive: false, keyboard: false, icon: L.divIcon(
+        {className: '', iconSize: null, html: el('div', {className: 'milepost-label', textContent: post.label})})}));
+    }
+}
+
+async function loadMileposts(prefix) {
+  if (!$('opt-mileposts').checked || !state.loaded.has(prefix) || mileposts.has(prefix)) return;
+  mileposts.set(prefix, null);
+  try {
+    const posts = await api('/api/mileposts?prefix=' + prefix);
+    if (!state.loaded.has(prefix)) return;
+    mileposts.set(prefix, posts);
+    drawMileposts();
+  } catch (e) {
+    mileposts.delete(prefix);
+    status('Could not load mileposts: ' + e.message, true);
+  }
+}
+
+function toggleMileposts() {
+  for (const prefix of state.loaded.keys()) loadMileposts(prefix);
+  drawMileposts();
+}
+map.on('moveend', drawMileposts);
+
 async function setRegion(prefix, on) {
   const checkbox = document.querySelector('input[data-prefix="' + prefix + '"]');
   if (checkbox) checkbox.checked = on;
@@ -463,6 +510,8 @@ async function setRegion(prefix, on) {
     if (group) map.removeLayer(group);
     state.loaded.delete(prefix);
     removeSignals(prefix);
+    mileposts.delete(prefix);
+    drawMileposts();
     hashJoints.delete(prefix);
     drawHashMarks();
     for (const [k, s] of state.sections) {
@@ -496,7 +545,9 @@ async function setRegion(prefix, on) {
     status('');
     hashJoints.set(prefix, findJoints(prefix));
     drawHashMarks();
-    // Redraw every region's signals so newly added track does not cover them.
+    // Redraw every region's overlays so newly added track does not cover them.
+    await loadMileposts(prefix);
+    drawMileposts();
     await loadSignals(prefix);
     redrawSignals();
     renderLabels(); renderDetail(); updateSelectionInfo();
@@ -1012,6 +1063,7 @@ $('opt-alternate').onchange = restyleAll;
 $('opt-industries').onchange = restyleAll;
 $('opt-labels').onchange = renderLabels;
 $('opt-signals').onchange = toggleSignals;
+$('opt-mileposts').onchange = toggleMileposts;
 $('sig-absolute').onchange = redrawSignals;
 $('sig-intermediate').onchange = redrawSignals;
 $('opacity').oninput = restyleAll;
