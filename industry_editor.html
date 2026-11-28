@@ -1,0 +1,1526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Run8 Industry Editor</title>
+<link rel="stylesheet" href="/leaflet/leaflet.css">
+<script src="/leaflet/leaflet.js"></script>
+<style>
+:root{
+  --panel-bg:#ffffff; --panel-fg:#1f1f1f; --text-muted:#666666; --border:#dddddd;
+  --hover-bg:#f5f5f5; --map-bg:#e6e6e6; --accent:#007bff; --shadow:rgba(0,0,0,0.2);
+  --sel-row:#dbeafe;
+}
+html[data-theme="dark"]{
+  --panel-bg:#2b2b2b; --panel-fg:#e8e8e8; --text-muted:#a8a8a8; --border:#454545;
+  --hover-bg:#3a3a3a; --map-bg:#101418; --accent:#4da3ff; --shadow:rgba(0,0,0,0.6);
+  --sel-row:#1e3a5f; color-scheme:dark;
+}
+html,body{ margin:0; height:100%; font-family:Arial,sans-serif; font-size:13px;
+  background:var(--panel-bg); color:var(--panel-fg); }
+body{ display:flex; }
+#sidebar{ width:420px; flex:none; display:flex; flex-direction:column; min-height:0;
+  border-right:1px solid var(--border); }
+#map-wrap{ position:relative; flex:1; min-width:0; }
+#map{ position:absolute; inset:0; background:var(--map-bg); }
+.bar{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:8px 10px;
+  border-bottom:1px solid var(--border); }
+button,input,select{ font:inherit; color:var(--panel-fg); background:var(--panel-bg);
+  border:1px solid var(--border); border-radius:4px; padding:3px 7px; }
+button{ cursor:pointer; }
+button:hover:not(:disabled){ background:var(--hover-bg); }
+button:disabled{ opacity:.45; cursor:default; }
+button.primary{ background:var(--accent); border-color:var(--accent); color:#fff; }
+button.primary:hover:not(:disabled){ background:var(--accent); filter:brightness(1.1); }
+input[type=checkbox],input[type=range]{ padding:0; }
+#file-name{ width:100%; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; direction:rtl; text-align:left; }
+#verify-results{ display:none; flex:none; max-height:24vh; overflow-y:auto; padding:6px 10px;
+  border-bottom:2px solid var(--border); }
+#verify-results .head{ display:flex; justify-content:space-between; align-items:center; gap:8px;
+  font-weight:bold; }
+#verify-results .issue{ cursor:pointer; padding:3px 0; border-top:1px solid var(--border); }
+#verify-results .issue:hover{ background:var(--hover-bg); }
+#industry-filter{ flex:1; }
+#industry-list{ overflow-y:auto; flex:0 0 28%; min-height:90px; border-bottom:2px solid var(--border); }
+.ind-row{ padding:3px 10px; cursor:pointer; display:flex; gap:8px; border-bottom:1px solid var(--border); }
+.ind-row:hover{ background:var(--hover-bg); }
+.ind-row.active{ background:var(--sel-row); }
+.ind-row .n{ flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.muted{ color:var(--text-muted); }
+#detail{ flex:1; overflow-y:auto; padding:8px 10px; min-height:0; }
+#detail h4{ margin:14px 0 6px; font-size:12px; color:var(--text-muted); text-transform:uppercase; }
+.field{ display:flex; align-items:center; gap:8px; margin-bottom:5px; }
+.field label{ width:90px; color:var(--text-muted); }
+.field input[type=text]{ flex:1; }
+table{ border-collapse:collapse; width:100%; }
+/* The track list scrolls by itself; the wheel does not carry on to the whole pane. */
+#track-list{ max-height:35vh; overflow-y:auto; overscroll-behavior:contain;
+  border-bottom:1px solid var(--border); }
+#track-list th{ position:sticky; top:0; background:var(--panel-bg); }
+#track-list tr{ scroll-margin-top:22px; }      /* stay clear of the pinned headings */
+#track-list tr.picked td{ background:var(--sel-row); }
+#track-list tr.picked td:first-child{ box-shadow:inset 3px 0 0 #e00000; }
+th{ text-align:left; font-weight:normal; color:var(--text-muted); font-size:11px; }
+td,th{ padding:2px 3px; border-bottom:1px solid var(--border); }
+td a{ color:var(--accent); cursor:pointer; }
+.rule{ border:1px solid var(--border); border-radius:5px; padding:6px; margin-bottom:6px; }
+.rule .head{ display:flex; gap:6px; align-items:center; margin-bottom:4px; }
+.rule .head b{ flex:1; }
+.rule .line{ display:flex; gap:6px; align-items:center; margin-top:3px; }
+.rule .line label{ width:42px; color:var(--text-muted); }
+.rule .line input{ flex:1; min-width:0; }
+.rule input[type=number]{ width:56px; }
+
+.panel{ position:absolute; z-index:1000; background:var(--panel-bg); color:var(--panel-fg);
+  border-radius:8px; box-shadow:0 2px 10px var(--shadow); padding:10px 14px; }
+#control-panel{ top:10px; right:10px; width:215px; max-height:80vh; overflow-y:auto; }
+#control-panel h3{ margin:0 0 8px; padding-bottom:6px; border-bottom:1px solid var(--border); font-size:14px; }
+#control-panel h4{ margin:12px 0 6px; font-size:12px; color:var(--text-muted); text-transform:uppercase; }
+#control-panel label{ display:block; margin:3px 0; }
+#control-panel input[type=range]{ width:100%; }
+#search-results div{ cursor:pointer; padding:3px 0; border-bottom:1px solid var(--border); }
+#search-results div:hover{ background:var(--hover-bg); }
+.swatch{ display:inline-block; width:14px; height:5px; margin-right:2px; vertical-align:middle; }
+#selection-info{ bottom:12px; left:12px; }
+#status{ position:absolute; z-index:1100; top:10px; left:50%; transform:translateX(-50%);
+  display:none; max-width:60%; }
+#status.error{ border:2px solid #d33; }
+.leaflet-tooltip.tag-label{ background:none; border:none; box-shadow:none; padding:0; }
+.tag-label{ color:#0a7a0a; font-weight:bold; font-size:12px; white-space:nowrap; cursor:pointer;
+  text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff; }
+.tag-label.active{ color:#c2410c; font-size:14px; }
+.milepost-label{ pointer-events:none; white-space:nowrap; font-size:11px; color:#333;
+  margin:-7px 0 0 7px; text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff; }
+html[data-theme="dark"] .milepost-label{ color:#eee;
+  text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000; }
+
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{ background:var(--panel-bg); color:var(--panel-fg); }
+.route-chooser{ display:flex; flex-direction:column; gap:6px; min-width:190px; }
+.route-chooser button{ text-align:left; }
+
+#modal{ position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:5000; display:none;
+  align-items:center; justify-content:center; }
+#modal .box{ background:var(--panel-bg); color:var(--panel-fg); border-radius:8px; padding:16px;
+  width:560px; max-width:92vw; max-height:86vh; display:flex; flex-direction:column; gap:10px; }
+#modal h3{ margin:0; font-size:15px; }
+#modal .body{ overflow-y:auto; min-height:0; }
+#modal .buttons{ display:flex; justify-content:flex-end; gap:8px; }
+.entry{ padding:4px 6px; cursor:pointer; border-bottom:1px solid var(--border); }
+.entry:hover{ background:var(--hover-bg); }
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <div class="bar">
+    <button id="btn-new">New</button>
+    <button id="btn-open">Open&hellip;</button>
+    <button id="btn-save" class="primary" disabled>Save</button>
+    <button id="btn-saveas" disabled>Save As&hellip;</button>
+    <button id="btn-verify" disabled title="Check that industry track is carried through its switches. Do this before saving.">Verify integrity</button>
+    <div id="file-name">No industry file loaded</div>
+  </div>
+  <div id="verify-results"></div>
+  <div class="bar">
+    <input id="industry-filter" type="text" placeholder="Filter industries (name, tag, local)">
+    <button id="btn-add-industry" disabled>+ Industry</button>
+  </div>
+  <div id="industry-list"></div>
+  <div id="detail"></div>
+</div>
+<div id="map-wrap">
+  <div id="map"></div>
+  <div id="control-panel" class="panel">
+    <h3>Run8 Industry Editor</h3>
+    <h4>Search</h4>
+    <input id="search" type="text" placeholder="Section # or industry" style="width:100%;box-sizing:border-box">
+    <div id="search-results"></div>
+    <h4>Regions</h4>
+    <div id="region-list"></div>
+    <h4>Display</h4>
+    <label><input type="checkbox" id="opt-alternate" checked> Alternate segment colours</label>
+    <label><input type="checkbox" id="opt-hash"> Segment hash marks</label>
+    <label><input type="checkbox" id="opt-industries" checked> Colour industry tracks</label>
+    <label><input type="checkbox" id="opt-labels" checked> Industry tags (zoomed in)</label>
+    <label><input type="checkbox" id="opt-mileposts"> Mileposts</label>
+    <label><input type="checkbox" id="opt-signals"> Signals</label>
+    <div id="signal-types" style="display:none;margin-left:20px">
+      <label><input type="checkbox" id="sig-absolute" checked> Absolute</label>
+      <label><input type="checkbox" id="sig-intermediate" checked> Intermediate</label>
+    </div>
+    <label><input type="checkbox" id="theme-toggle"> Dark mode</label>
+    <label>Track opacity <input type="range" id="opacity" min="20" max="100" value="95"></label>
+    <label>Track thickness <span id="thickness-value" class="muted">100%</span>
+      <input type="range" id="thickness" min="50" max="400" step="10" value="100"></label>
+    <h4>Legend</h4>
+    <div id="legend"></div>
+    <h4>Mouse</h4>
+    <div class="muted">Click a segment to select / deselect.<br>Click a switch to choose its straight or diverging route.<br>Ctrl+click another to fill in between (stops at switches).<br>Shift+drag a box to select many.<br>Esc clears the selection.</div>
+  </div>
+  <div id="selection-info" class="panel">
+    <span id="selection-text">No segments selected</span>
+    <button id="btn-clear" disabled>Clear</button>
+  </div>
+  <div id="status" class="panel"></div>
+</div>
+<div id="modal"><div class="box"><h3></h3><div class="body"></div><div class="buttons"></div></div></div>
+
+<script>
+'use strict';
+const TOKEN = '__EDITOR_TOKEN__';
+const PALETTE = {
+  track:    ['#0b3d91', '#38a8f5', '#00897b'],
+  switch:   ['#6a1b9a', '#d16ee0', '#8e24aa'],
+  industry: ['#1b6e20', '#7ed957', '#b5a300'],
+  current:  ['#d9480f', '#ffa94d', '#a61e4d'],
+  selected: ['#e00000', '#ff5c8a', '#ff0000'],
+};
+const NEW_RULE = {version: 2, empties: 0, hours: 24, capacity: 1};
+
+const state = {
+  regions: [], carTypes: {},
+  doc: null, path: null, mtime: null, dirty: false,
+  current: null,              // industry object being edited
+  detailFor: null,            // industry the detail pane was last drawn for
+  selected: new Set(),        // "prefix:section", in click order
+  legs: new Map(),            // selected switches: key -> Set of chosen legs (0, 1)
+  anchor: null,               // last clicked segment; Ctrl+click fills from here
+  sections: new Map(),        // key -> {prefix, data, layer}
+  loaded: new Map(),          // prefix -> L.layerGroup
+  usage: new Map(),           // key -> [industry, ...]
+  newDirection: 0,
+  issues: null,               // last integrity check; null when not being shown
+  showEnds: true,             // include switches that track merely stops at
+  verified: false,            // checked since the last edit
+  shownRules: new Set(),      // blank rules the user asked to see
+  signalStyle: null,
+  signals: new Map(),         // prefix -> {data, group} (data null while loading)
+  signalsCollapsed: false,
+};
+const TOOLTIP_DELAY_MS = 1500;
+
+const $ = (id) => document.getElementById(id);
+const key = (route, section) => route + ':' + section;
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k in node) node[k] = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c !== null && c !== undefined) node.append(c);
+  return node;
+}
+
+// ---------------------------------------------------------------- server
+async function api(url, body) {
+  const options = {headers: {'X-Editor-Token': TOKEN}};
+  if (body) {
+    options.method = 'POST';
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try { response = await fetch(url, options); }
+  catch (e) { throw new Error('Cannot reach the editor server - is it still running?'); }
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || response.statusText);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+let statusTimer = null;
+function status(message, isError) {
+  const box = $('status');
+  box.textContent = message;
+  box.className = 'panel' + (isError ? ' error' : '');
+  box.style.display = message ? 'block' : 'none';
+  clearTimeout(statusTimer);
+  if (message) statusTimer = setTimeout(() => { box.style.display = 'none'; }, isError ? 9000 : 3500);
+}
+
+// ---------------------------------------------------------------- modal
+let modalClose = null;
+function showModal(title, content, buttons) {
+  closeModal(null);
+  return new Promise((resolve) => {
+    modalClose = (value) => { modalClose = null; $('modal').style.display = 'none'; resolve(value); };
+    const box = $('modal').querySelector('.box');
+    box.querySelector('h3').textContent = title;
+    box.querySelector('.body').replaceChildren(content);
+    box.querySelector('.buttons').replaceChildren(...buttons.map(([label, value, primary]) =>
+      el('button', {textContent: label, className: primary ? 'primary' : '',
+        onclick: () => closeModal(typeof value === 'function' ? value() : value)})));
+    $('modal').style.display = 'flex';
+  });
+}
+function closeModal(value) { if (modalClose) modalClose(value); }
+const confirmModal = (title, message, yes) =>
+  showModal(title, el('div', {textContent: message}), [['Cancel', false], [yes, true, true]]);
+
+// File picker: the page cannot see local paths, so the server lists folders.
+function pickFile(title, action, startName) {
+  const dirInput = el('input', {type: 'text', style: 'width:100%;box-sizing:border-box'});
+  const list = el('div', {style: 'height:300px;overflow-y:auto;border:1px solid var(--border);margin:6px 0'});
+  const nameInput = el('input', {type: 'text', value: startName || '', placeholder: 'File name (.ind)',
+    style: 'width:100%;box-sizing:border-box'});
+  let dir = '';
+  const join = (name) => dir.replace(/[\\/]+$/, '') + (dir.includes('\\') ? '\\' : '/') + name;
+  const result = () => {
+    let name = nameInput.value.trim();
+    if (!name) return null;
+    if (!/\.ind$/i.test(name)) name += '.ind';
+    return /^([a-zA-Z]:|[\\/])/.test(name) ? name : join(name);
+  };
+  async function show(target) {
+    try {
+      const data = await api('/api/browse?dir=' + encodeURIComponent(target || ''));
+      dir = data.dir;
+      dirInput.value = dir;
+      const rows = [];
+      if (data.parent) rows.push(el('div', {className: 'entry', textContent: '↑ ..', onclick: () => show(data.parent)}));
+      for (const d of data.dirs) rows.push(el('div', {className: 'entry', textContent: '📁 ' + d, onclick: () => show(join(d))}));
+      for (const f of data.files) rows.push(el('div', {className: 'entry', textContent: f,
+        onclick: () => { nameInput.value = f; }, ondblclick: () => closeModal(join(f))}));
+      list.replaceChildren(...rows);
+    } catch (e) { status(e.message, true); }
+  }
+  dirInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') show(dirInput.value); });
+  nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') closeModal(result()); });
+  const current = state.path ? state.path.replace(/[\\/][^\\/]*$/, '') : '';
+  show(current);
+  return showModal(title, el('div', null, dirInput, list, nameInput),
+    [['Cancel', null], [action, result, true]]);
+}
+
+// ---------------------------------------------------------------- map
+const map = L.map('map', {crs: L.CRS.Simple, preferCanvas: true, minZoom: -13, maxZoom: 4,
+  zoomSnap: 0.25, boxZoom: false, attributionControl: false, zoomControl: false});
+L.control.zoom({position: 'bottomright'}).addTo(map);
+L.control.scale({position: 'bottomright', maxWidth: 140}).addTo(map);
+const renderer = L.canvas({tolerance: 5, padding: 0.3});
+const labelLayer = L.layerGroup().addTo(map);
+map.setView([0, 0], -5);
+
+// Parallel yard tracks are ~4.5 m apart: keep lines narrower than that gap on screen.
+// The thickness slider scales the whole zoom-dependent result.
+const trackWeight = () => Math.max(1.5, Math.min(7, 3.2 * Math.pow(2, map.getZoom()))) *
+  $('thickness').value / 100;
+
+// Switches: leg 0 is nodes 0-1 and leg 1 is nodes 2-3 (an entry with direction d
+// is on leg d >> 1). Which of the two diverges varies, so the server says.
+const isSwitch = (k) => !!(state.sections.has(k) && state.sections.get(k).data.legs);
+const legName = (k, leg) => state.sections.get(k).data.legs[leg].diverging ? 'diverging' : 'straight';
+const entryKey = (track) => key(track.route, track.section);
+// A "part" is what can be selected: a plain segment (leg null) or one switch route.
+const matchesPart = (track, k, leg) => entryKey(track) === k && (leg === null || track.direction >> 1 === leg);
+const onLeg = (ind, k, leg) => ind.tracks.some((track) => matchesPart(track, k, leg));
+const selectedParts = () => [...state.selected].flatMap((k) => isSwitch(k)
+  ? [...state.legs.get(k)].sort().map((leg) => ({k, leg}))
+  : [{k, leg: null}]);
+const pendingParts = (ind) => selectedParts().filter((p) => !ind || !onLeg(ind, p.k, p.leg));
+const isPicked = (track) => {
+  const k = entryKey(track);
+  return state.selected.has(k) && (!isSwitch(k) || state.legs.get(k).has(track.direction >> 1));
+};
+
+const RANK = {track: 0, switch: 0, industry: 1, current: 2, selected: 3};
+function familyFor(k, leg) {
+  if (state.selected.has(k) && (leg === null || state.legs.get(k).has(leg))) return 'selected';
+  const users = (state.usage.get(k) || []).filter((ind) => leg === null || onLeg(ind, k, leg));
+  if (state.current && users.includes(state.current)) return 'current';
+  if ($('opt-industries').checked && users.length) return 'industry';
+  return state.sections.get(k).data.sw ? 'switch' : 'track';
+}
+function styleFor(k, family) {
+  const {data} = state.sections.get(k);
+  const shade = $('opt-alternate').checked ? Math.min(data.shade, 2) : 0;
+  const extra = family === 'selected' ? 1.5 : family === 'current' ? 0.5 : 0;
+  return {color: PALETTE[family][shade], weight: trackWeight() + extra,
+          opacity: $('opacity').value / 100, lineCap: 'butt'};
+}
+function restyle(k) {
+  const section = state.sections.get(k);
+  if (!section) return;
+  if (!section.legLayers) { section.layer.setStyle(styleFor(k, familyFor(k, null))); return; }
+  const families = section.legLayers.map((layer, leg) => {
+    const family = familyFor(k, leg);
+    layer.setStyle(styleFor(k, family));
+    return family;
+  });
+  // The routes overlap near the points: keep the more important one on top.
+  const difference = RANK[families[1]] - RANK[families[0]];
+  if (difference) section.legLayers[difference > 0 ? 1 : 0].bringToFront();
+}
+const restyleAll = () => { for (const k of state.sections.keys()) restyle(k); };
+
+function sectionTooltip(k) {
+  const {prefix, data} = state.sections.get(k);
+  const region = state.regions.find((r) => r.prefix === prefix);
+  const box = el('div', null, el('b', {textContent: 'Section ' + data.id}),
+    el('div', {textContent: (region ? region.name : prefix) + ' (' + prefix + ')' + (data.sw ? ' - switch' : '')}),
+    el('div', {textContent: data.len_ft.toFixed(0) + ' ft'}));
+  for (const ind of state.usage.get(k) || []) {
+    const routes = data.legs ? [0, 1].filter((leg) => onLeg(ind, k, leg)).map((leg) => legName(k, leg)) : [];
+    box.append(el('div', {textContent: '• ' + ind.name + (ind.tag ? ' [' + ind.tag + ']' : '') +
+      (routes.length ? ' - ' + routes.join(' and ') : '')}));
+  }
+  return box;
+}
+
+// Keep a layer's open tooltip above the pointer: an enlarged cursor grows down and
+// to the right of its hot spot, so above stays readable at any cursor size. With no
+// room above (top of the map) it goes to the left instead, or well to the right in
+// the top-left corner.
+function placeTooltip(layer, latlng) {
+  const tip = layer.getTooltip();
+  const box = tip && tip.getElement();
+  if (!box) return;
+  const at = map.latLngToContainerPoint(latlng);
+  const width = box.offsetWidth, height = box.offsetHeight;
+  const down = Math.max(0, height / 2 + 4 - at.y);      // keeps a side tooltip on the map
+  let direction = 'top';
+  let offset = [Math.max(0, width / 2 + 4 - at.x) +     // slide in from the side edges
+                Math.min(0, map.getSize().x - 4 - width / 2 - at.x), -8];
+  if (at.y < height + 18) {
+    const left = at.x > width + 18;
+    direction = left ? 'left' : 'right';
+    offset = [left ? -8 : 48, down];
+  }
+  Object.assign(tip.options, {direction, offset: L.point(offset)});
+  tip.setLatLng(latlng);                                // redraws with the new placement
+}
+
+// The segment tooltip waits until the pointer has stayed on the segment for a while.
+function delayedTooltip(layer, content) {
+  let timer = null, at = null;
+  const cancel = () => { clearTimeout(timer); timer = null; layer.unbindTooltip(); };
+  layer.on('mouseover', (e) => {
+    cancel();
+    at = e.latlng;
+    timer = setTimeout(() => {
+      layer.bindTooltip(content(), {sticky: true, direction: 'top'}).openTooltip(at);
+      placeTooltip(layer, at);
+    }, TOOLTIP_DELAY_MS);
+  });
+  layer.on('mousemove', (e) => { at = e.latlng; placeTooltip(layer, at); });
+  layer.on('mouseout remove click', cancel);
+}
+
+// ---------------------------------------------------------------- signals
+// Same circle-and-T glyph as the Track Mapper (no live aspects). Zoomed out, a
+// mast is a single fixed-size dot.
+const SIGNALS_COLLAPSE_ZOOM = 1;
+
+function signalLayers(signal) {
+  const style = state.signalStyle;
+  const size = style.size_m, radius = 0.34 * size * 0.65, offset = radius * 1.25;
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const border = dark ? '#e8e8e8' : style.border;
+  const facing = (signal.rot + 180) * Math.PI / 180;
+  const north = Math.cos(facing), east = Math.sin(facing);
+  const along = (f, side = 0) => [signal.y + f * north + side * east, signal.x + f * east - side * north];
+  const collapsed = state.signalsCollapsed;
+  const heads = collapsed ? 1 : signal.ids.length;
+  const step = radius * 2.5;
+  const tip = heads === 1 ? size : Math.max(size, offset + (heads - 1) * step + radius + 0.35 * size);
+  // Only the heads react to the mouse, so masts never get in the way of picking track.
+  const parts = [L.polyline([[along(0), along(tip)], [along(tip, -0.25 * size), along(tip, 0.25 * size)]],
+    {renderer, color: border, weight: collapsed ? 1.5 : 3, lineCap: 'round', interactive: false})];
+  const text = (signal.ids.length > 1 ? 'Signals ' : 'Signal ') + signal.ids.join(', ');
+  for (let i = 0; i < heads; i++) {
+    const options = {renderer, color: border, fillColor: style[signal.type], fillOpacity: 1};
+    const head = collapsed
+      ? L.circleMarker(along(offset), {...options, radius: 4, weight: 1})
+      : L.circle(along(offset + i * step), {...options, radius, weight: 2});
+    head.bindTooltip(el('div', null, el('b', {textContent: text}), el('div', {textContent:
+      (signal.type === 'absolute' ? 'Absolute' : 'Intermediate') + (signal.model ? ' - ' + signal.model : '')})),
+      {sticky: true, direction: 'top'});
+    head.on('mouseover mousemove', (e) => placeTooltip(head, e.latlng));
+    parts.push(head);
+  }
+  return parts;
+}
+
+function drawSignals(prefix) {
+  const entry = state.signals.get(prefix);
+  if (!entry || !entry.data) return;
+  entry.group.clearLayers();
+  if (!$('opt-signals').checked) return;
+  for (const signal of entry.data)
+    if ($('sig-' + signal.type).checked) signalLayers(signal).forEach((part) => entry.group.addLayer(part));
+}
+
+async function loadSignals(prefix) {
+  if (!$('opt-signals').checked || !state.loaded.has(prefix)) return;
+  if (state.signals.has(prefix)) return drawSignals(prefix);
+  const entry = {data: null, group: L.layerGroup().addTo(map)};
+  state.signals.set(prefix, entry);
+  try {
+    entry.data = await api('/api/signals?prefix=' + prefix);
+    if (state.signals.get(prefix) === entry) drawSignals(prefix);
+  } catch (e) {
+    if (state.signals.get(prefix) === entry) removeSignals(prefix);
+    status('Could not load signals: ' + e.message, true);
+  }
+}
+
+function removeSignals(prefix) {
+  const entry = state.signals.get(prefix);
+  if (entry) map.removeLayer(entry.group);
+  state.signals.delete(prefix);
+}
+
+const redrawSignals = () => { for (const prefix of state.signals.keys()) drawSignals(prefix); };
+
+function toggleSignals() {
+  const on = $('opt-signals').checked;
+  $('signal-types').style.display = on ? 'block' : 'none';
+  for (const prefix of state.loaded.keys()) loadSignals(prefix);
+  redrawSignals();
+}
+
+map.on('zoomend', () => {
+  const collapsed = map.getZoom() <= SIGNALS_COLLAPSE_ZOOM;
+  if (collapsed === state.signalsCollapsed) return;
+  state.signalsCollapsed = collapsed;
+  redrawSignals();
+});
+
+// ---------------------------------------------------------------- hash marks
+// A tick across the track wherever two linked segments meet. Positions are worked
+// out once per region; only those in view are drawn, as one non-clickable layer.
+const HASH_MIN_ZOOM = 0;          // further out the ticks would just be noise
+const hashJoints = new Map();     // prefix -> [{y, x, ny, nx}] (n = unit normal)
+const hashLayer = L.polyline([], {renderer, interactive: false, weight: 1.5, lineCap: 'butt'});
+
+function findJoints(prefix) {
+  const joints = [];
+  const ends = (data) => data.paths.flatMap((p) => [[p[0], p], [p[p.length - 1], [...p].reverse()]]);
+  for (const s of state.sections.values()) {
+    if (s.prefix !== prefix) continue;
+    for (const id of s.data.next) {
+      const other = state.sections.get(key(prefix, id));
+      if (!other || id < s.data.id) continue;     // each pair once
+      let best = null, bestGap = 2;                // metres
+      for (const [point, path] of ends(s.data))
+        for (const [there] of ends(other.data)) {
+          const gap = Math.hypot(point[0] - there[0], point[1] - there[1]);
+          if (gap < bestGap) { bestGap = gap; best = path; }
+        }
+      if (!best) continue;
+      const [y, x] = best[0];
+      const along = best.find((p) => Math.hypot(p[0] - y, p[1] - x) > 0.1);
+      if (!along) continue;
+      const length = Math.hypot(along[0] - y, along[1] - x);
+      joints.push({y, x, ny: -(along[1] - x) / length, nx: (along[0] - y) / length});
+    }
+  }
+  return joints;
+}
+
+function drawHashMarks() {
+  if (!$('opt-hash').checked || map.getZoom() < HASH_MIN_ZOOM) { hashLayer.remove(); return; }
+  const view = map.getBounds().pad(0.1);
+  const half = (trackWeight() / 2 + 3) / Math.pow(2, map.getZoom());   // pixels -> metres
+  const ticks = [];
+  for (const joints of hashJoints.values())
+    for (const j of joints)
+      if (view.contains([j.y, j.x]))
+        ticks.push([[j.y - j.ny * half, j.x - j.nx * half], [j.y + j.ny * half, j.x + j.nx * half]]);
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  hashLayer.setStyle({color: dark ? '#ffffff' : '#000000'});
+  hashLayer.setLatLngs(ticks);
+  hashLayer.remove();                // re-add so it stays above newly loaded track
+  hashLayer.addTo(map);
+}
+map.on('moveend', drawHashMarks);
+
+// ---------------------------------------------------------------- mileposts
+// A dot and its label for each post in view. Neither takes mouse events, so they
+// never get in the way of picking track.
+const MILEPOST_MIN_ZOOM = -4;      // further out the labels would pile up
+const mileposts = new Map();       // prefix -> [{y, x, label}] (null while loading)
+const milepostLayer = L.layerGroup().addTo(map);
+
+function drawMileposts() {
+  milepostLayer.clearLayers();
+  if (!$('opt-mileposts').checked || map.getZoom() < MILEPOST_MIN_ZOOM) return;
+  const view = map.getBounds().pad(0.1);
+  for (const posts of mileposts.values())
+    for (const post of posts || []) {
+      const at = L.latLng(post.y, post.x);
+      if (!view.contains(at)) continue;
+      milepostLayer.addLayer(L.circleMarker(at, {renderer, radius: 3, weight: 1, color: '#000000',
+        fillColor: '#ffffff', fillOpacity: 1, interactive: false}));
+      milepostLayer.addLayer(L.marker(at, {interactive: false, keyboard: false, icon: L.divIcon(
+        {className: '', iconSize: null, html: el('div', {className: 'milepost-label', textContent: post.label})})}));
+    }
+}
+
+async function loadMileposts(prefix) {
+  if (!$('opt-mileposts').checked || !state.loaded.has(prefix) || mileposts.has(prefix)) return;
+  mileposts.set(prefix, null);
+  try {
+    const posts = await api('/api/mileposts?prefix=' + prefix);
+    if (!state.loaded.has(prefix)) return;
+    mileposts.set(prefix, posts);
+    drawMileposts();
+  } catch (e) {
+    mileposts.delete(prefix);
+    status('Could not load mileposts: ' + e.message, true);
+  }
+}
+
+function toggleMileposts() {
+  for (const prefix of state.loaded.keys()) loadMileposts(prefix);
+  drawMileposts();
+}
+map.on('moveend', drawMileposts);
+
+async function setRegion(prefix, on) {
+  const checkbox = document.querySelector('input[data-prefix="' + prefix + '"]');
+  if (checkbox) checkbox.checked = on;
+  if (!on) {
+    map.closePopup();
+    const group = state.loaded.get(prefix);
+    if (group) map.removeLayer(group);
+    state.loaded.delete(prefix);
+    removeSignals(prefix);
+    mileposts.delete(prefix);
+    drawMileposts();
+    hashJoints.delete(prefix);
+    drawHashMarks();
+    for (const [k, s] of state.sections) {
+      if (s.prefix !== prefix) continue;
+      state.sections.delete(k);
+      state.selected.delete(k);          // never keep an invisible selection
+      state.legs.delete(k);
+    }
+    drawIssueCircles();
+    renderLabels(); renderDetail(); updateSelectionInfo();
+    return;
+  }
+  if (state.loaded.has(prefix)) return;
+  const group = L.layerGroup();
+  state.loaded.set(prefix, group);      // claim before awaiting so it loads once
+  status('Loading track...');
+  try {
+    const sections = await api('/api/track?prefix=' + prefix);
+    if (state.loaded.get(prefix) !== group) return;   // switched off meanwhile
+    for (const data of sections) {
+      const k = key(prefix, data.id);
+      // A switch is drawn one line per route, so the chosen one can be coloured.
+      const legLayers = data.legs ? data.legs.map((g) => L.polyline(g.paths, {renderer})) : null;
+      const layer = legLayers ? L.featureGroup(legLayers) : L.polyline(data.paths, {renderer});
+      state.sections.set(k, {prefix, data, layer, legLayers});
+      restyle(k);
+      layer.on('click', (e) => {
+        if (legLayers) chooseRoute(k, e.latlng);
+        else if (e.originalEvent.ctrlKey || e.originalEvent.metaKey) fillSelect(k);
+        else toggleSelect(k);
+      });
+      delayedTooltip(layer, () => sectionTooltip(k));
+      group.addLayer(layer);
+    }
+    group.addTo(map);
+    status('');
+    hashJoints.set(prefix, findJoints(prefix));
+    drawHashMarks();
+    // Redraw every region's overlays so newly added track does not cover them.
+    await loadMileposts(prefix);
+    drawMileposts();
+    await loadSignals(prefix);
+    redrawSignals();
+    renderLabels(); renderDetail(); updateSelectionInfo();
+    drawIssueCircles();                 // above the newly drawn track
+  } catch (e) {
+    state.loaded.delete(prefix);
+    if (checkbox) checkbox.checked = false;
+    status(e.message, true);
+  }
+}
+
+function fitKeys(keys) {
+  let bounds = null;
+  for (const k of keys) {
+    const s = state.sections.get(k);
+    if (!s) continue;
+    if (bounds) bounds.extend(s.layer.getBounds());
+    else bounds = L.latLngBounds(s.layer.getBounds().getSouthWest(), s.layer.getBounds().getNorthEast());
+  }
+  // The extra right padding keeps the result clear of the control panel.
+  if (bounds) map.fitBounds(bounds, {maxZoom: 2, paddingTopLeft: [40, 40], paddingBottomRight: [270, 60]});
+}
+
+function renderLabels() {
+  labelLayer.clearLayers();
+  if (!state.doc || !$('opt-labels').checked) return;
+  const view = map.getBounds().pad(0.2);
+  const zoomedIn = map.getZoom() >= -2.5;
+  for (const ind of state.doc.industries) {
+    const active = ind === state.current;
+    if (!zoomedIn && !active) continue;
+    const track = ind.tracks.find((t) => state.sections.has(key(t.route, t.section)));
+    if (!track) continue;
+    const path = state.sections.get(key(track.route, track.section)).data.paths[0];
+    const a = path[Math.floor((path.length - 1) / 2)], b = path[Math.ceil((path.length - 1) / 2)];
+    const at = L.latLng((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    if (!view.contains(at)) continue;
+    const text = el('div', {className: 'tag-label' + (active ? ' active' : ''),
+      textContent: ind.tag || ind.name || '(unnamed)'});
+    const marker = L.marker(at, {icon: L.divIcon({className: '', html: text, iconSize: null})});
+    marker.on('click', () => selectIndustry(ind, false));
+    labelLayer.addLayer(marker);
+  }
+}
+map.on('moveend', renderLabels);
+map.on('zoomend', restyleAll);
+
+// Shift+drag rectangle selection.
+function segmentHitsBox(a, b, box) {      // Liang-Barsky clip, points are [y, x]
+  let t0 = 0, t1 = 1;
+  const dx = b[1] - a[1], dy = b[0] - a[0];
+  for (const [p, q] of [[-dx, a[1] - box.getWest()], [dx, box.getEast() - a[1]],
+                        [-dy, a[0] - box.getSouth()], [dy, box.getNorth() - a[0]]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+    else { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  return true;
+}
+let drag = null;
+map.getContainer().addEventListener('mousedown', (e) => {
+  if (!e.shiftKey || e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  map.dragging.disable();
+  const start = map.mouseEventToLatLng(e);
+  // Must share the track's canvas: a second canvas would stay on top of the map
+  // after the rectangle is removed and swallow every later click and hover.
+  drag = {start, x: e.clientX, y: e.clientY,
+          rect: L.rectangle([start, start],
+            {renderer, color: '#e00000', weight: 1, dashArray: '4', interactive: false}).addTo(map)};
+}, true);
+document.addEventListener('mousemove', (e) => {
+  if (drag) drag.rect.setBounds(L.latLngBounds(drag.start, map.mouseEventToLatLng(e)));
+});
+let suppressClickUntil = 0;
+document.addEventListener('mouseup', (e) => {
+  if (!drag) return;
+  const box = L.latLngBounds(drag.start, map.mouseEventToLatLng(e));
+  const moved = Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4;
+  map.removeLayer(drag.rect);
+  map.dragging.enable();
+  drag = null;
+  if (!moved) return;          // a Shift+click falls through to the normal toggle
+  suppressClickUntil = Date.now() + 200;
+  let switches = 0;
+  for (const [k, s] of state.sections) {
+    if (!box.intersects(s.layer.getBounds())) continue;
+    const hit = s.data.paths.some((p) => p.some((pt, i) => i && segmentHitsBox(p[i - 1], pt, box)));
+    if (!hit) continue;
+    if (s.data.legs) { if (!state.selected.has(k)) switches++; continue; }
+    state.selected.add(k);
+    restyle(k);
+  }
+  selectionChanged();
+  if (switches) status(switches + ' switch(es) in the box not selected - click each to choose its route');
+});
+
+// ---------------------------------------------------------------- selection
+function toggleSelect(k) {
+  if (Date.now() < suppressClickUntil) return;
+  if (state.selected.delete(k)) state.anchor = null;
+  else { state.selected.add(k); state.anchor = k; }
+  restyle(k);
+  selectionChanged();
+  showInList(k);
+}
+// If a just-selected segment is in the current industry, bring its row into view.
+function showInList(k) {
+  if (!state.selected.has(k)) return;
+  const row = document.querySelector('#track-list tr.picked[data-key="' + k + '"]');
+  if (row) row.scrollIntoView({block: 'nearest'});
+}
+// ---------------------------------------------------------------- switch routes
+// A switch is only ever selected by clicking it and saying which route is meant.
+const ROUTE_COLORS = {straight: '#00b8e6', diverging: '#ff00c8'};
+let chooser = null;
+
+// The route's own leg plus some of the track beyond it: the legs themselves are
+// barely a metre or two apart, so this is what shows where each one goes.
+function routeLines(k, leg) {
+  const {prefix, data} = state.sections.get(k);
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.8;
+  const tips = (paths) => paths.flatMap((p) => [p[0], p[p.length - 1]]);
+  const otherTips = tips(data.legs[1 - leg].paths);
+  let from = tips(data.legs[leg].paths).find((p) => !otherTips.some((q) => near(p, q)));
+  const lines = [...data.legs[leg].paths];
+  let previous = null, section = data, metres = 0;
+  while (from && metres < 80) {
+    const id = section.next.find((n) => n !== previous && n !== data.id && state.sections.has(key(prefix, n)) &&
+      tips(state.sections.get(key(prefix, n)).data.paths).some((p) => near(p, from)));
+    if (id === undefined) break;
+    const next = state.sections.get(key(prefix, id)).data;
+    if (next.legs) break;
+    lines.push(...next.paths);
+    from = tips(next.paths).find((p) => !near(p, from));
+    metres += next.len_ft * 0.3048;
+    previous = section.id;
+    section = next;
+  }
+  return lines;
+}
+
+function chooseRoute(k, latlng) {
+  if (Date.now() < suppressClickUntil) return;
+  map.closePopup();
+  const {data} = state.sections.get(k);
+  const preview = L.layerGroup().addTo(map);
+  const lines = data.legs.map((g, leg) => L.polyline(routeLines(k, leg), {renderer, interactive: false,
+    color: ROUTE_COLORS[legName(k, leg)], weight: trackWeight() + 2, opacity: 0.9}).addTo(preview));
+  const emphasise = (leg, on) => {
+    lines[leg].setStyle({weight: trackWeight() + (on ? 6 : 2)});
+    if (on) lines[leg].bringToFront();
+  };
+  const order = data.legs[0].diverging ? [1, 0] : [0, 1];      // Straight first
+  const picked = state.legs.get(k) || new Set();
+  const routeButton = (label, legs, props) => {
+    const chosen = picked.size === legs.length && legs.every((leg) => picked.has(leg));
+    const button = el('button', {...props, onclick: () => toggleLeg(k, legs),
+      onmouseenter: () => legs.forEach((leg) => emphasise(leg, true)),
+      onmouseleave: () => legs.forEach((leg) => emphasise(leg, false))},
+      ...legs.map((leg) => el('span', {className: 'swatch', style: 'background:' + ROUTE_COLORS[legName(k, leg)]})),
+      ' ' + (chosen ? '✓ ' : '') + label);
+    button.dataset.route = label.toLowerCase();
+    return button;
+  };
+  const buttons = order.map((leg) => {
+    const name = legName(k, leg);
+    return routeButton(name[0].toUpperCase() + name.slice(1), [leg]);
+  });
+  const both = bothAllowed(k);
+  buttons.push(routeButton('Both', order, {disabled: !both, title: both ? ''
+    : 'For track that continues from the points through both routes. Add or select that track first.'}));
+  chooser = L.popup({autoPanPaddingTopLeft: [20, 20], autoPanPaddingBottomRight: [260, 20]})
+    .setLatLng(latlng)
+    .setContent(el('div', {className: 'route-chooser'},
+      el('b', {textContent: 'Switch ' + data.id + ': which route?'}), ...buttons));
+  chooser.on('remove', () => preview.remove());
+  chooser.openOn(map);
+}
+
+// Does the track in `has` lie beyond one side of a switch (0 points, 1 leg 0,
+// 2 leg 1), directly or through a short run of other switches?
+function reaches(k, side, has, crossed = 0) {
+  const {prefix, data} = state.sections.get(k);
+  return !!data.sides && data.sides[side].some((id) => {
+    const next = key(prefix, id);
+    if (has.has(next)) return true;
+    const other = state.sections.has(next) && state.sections.get(next).data;
+    if (!other || !other.sides || crossed >= 2) return false;
+    const entry = other.sides.findIndex((ids) => ids.includes(data.id));
+    return entry >= 0 && (entry === 0 ? [1, 2] : [0]).some((x) => reaches(next, x, has, crossed + 1));
+  });
+}
+// A switch is listed on both routes only where the industry continues from the
+// points through both of them (or the file already lists it that way).
+function bothAllowed(k) {
+  const ind = state.current;
+  if (ind && onLeg(ind, k, 0) && onLeg(ind, k, 1)) return true;
+  const has = new Set([...(ind ? ind.tracks.map(entryKey) : []), ...state.selected]);
+  has.delete(k);
+  return [0, 1, 2].every((side) => reaches(k, side, has));
+}
+
+// Choosing a single other route for a switch the current industry already has
+// changes that entry; Both adds the second route alongside it.
+async function toggleLeg(k, legs) {
+  map.closePopup();
+  const ind = state.current;
+  const missing = ind && ind.tracks.some((track) => entryKey(track) === k)
+    ? legs.filter((leg) => !onLeg(ind, k, leg)) : [];
+  if (missing.length && !await addSelectedTracks(ind,
+      missing.map((leg) => ({k, leg, alongside: legs.length > 1})))) return;
+  const picked = state.legs.get(k);
+  // Picking what is already chosen deselects the switch.
+  if (!missing.length && picked && picked.size === legs.length && legs.every((leg) => picked.has(leg))) {
+    state.legs.delete(k);
+    state.selected.delete(k);
+  } else {
+    state.legs.set(k, new Set(legs));
+    state.selected.add(k);
+  }
+  state.anchor = null;                   // a fill cannot start from a switch
+  restyle(k);
+  selectionChanged();
+  showInList(k);
+}
+
+// Node positions give each direction value a heading: from node d to the other end.
+function heading(k, direction) {
+  const {data} = state.sections.get(k);
+  const ends = data.legs ? (data.legs[direction >> 1] || {}).ends : data.ends;
+  if (!ends || ends.length < 2) return null;
+  const from = ends[direction & 1], to = ends[1 - (direction & 1)];
+  return [to[0] - from[0], to[1] - from[1]];
+}
+// The value on another route that points the same way as the old one did.
+function sameWay(k, leg, direction) {
+  const was = heading(k, direction), now = heading(k, 2 * leg);
+  return 2 * leg + (was && now && was[0] * now[0] + was[1] * now[1] < 0 ? 1 : 0);
+}
+// Of a route's two values, take the one running the same way as the neighbouring
+// segments in the industry; with none to compare, follow the direction box.
+function switchDirection(ind, k, leg, undecided) {
+  const {prefix, data} = state.sections.get(k);
+  const mine = heading(k, 2 * leg);
+  let score = 0;
+  for (const track of ind.tracks) {
+    if (undecided.has(track) || track.route !== prefix || !data.next.includes(track.section)) continue;
+    const other = state.sections.has(entryKey(track)) && heading(entryKey(track), track.direction);
+    if (mine && other) score += Math.sign(mine[0] * other[0] + mine[1] * other[1]);
+  }
+  return 2 * leg + (score > 0 ? 0 : score < 0 ? 1 : state.newDirection & 1);
+}
+
+// Shortest chain of linked section keys from one segment to another, or null.
+// Links never cross regions.
+function trackPath(from, to) {
+  const {prefix} = state.sections.get(from);
+  const parent = new Map([[from, null]]);
+  const queue = [from];
+  for (let i = 0; i < queue.length && !parent.has(to); i++) {
+    for (const id of state.sections.get(queue[i]).data.next) {
+      const k = key(prefix, id);
+      if (parent.has(k) || !state.sections.has(k)) continue;
+      parent.set(k, queue[i]);
+      queue.push(k);
+    }
+  }
+  if (!parent.has(to)) return null;
+  const path = [];
+  for (let k = to; k !== null; k = parent.get(k)) path.unshift(k);
+  return path;
+}
+// Ctrl+click: select everything from the last clicked segment up to this one,
+// stopping short of the first switch (the route could diverge there).
+function fillSelect(k) {
+  if (Date.now() < suppressClickUntil) return;
+  const from = state.anchor;
+  if (!from || !state.selected.has(from) || !state.sections.has(from)) {
+    if (!state.selected.has(k)) toggleSelect(k);
+    return;
+  }
+  const path = trackPath(from, k);
+  if (!path) { status('No track connection from the last clicked segment to that one', true); return; }
+  let reached = from;
+  for (const next of path.slice(1)) {
+    if (state.sections.get(next).data.sw) {
+      status('Stopped at the switch (section ' + state.sections.get(next).data.id + ') - click it to choose a route');
+      break;
+    }
+    state.selected.add(next);
+    restyle(next);
+    reached = next;
+  }
+  state.anchor = reached;
+  selectionChanged();
+  showInList(reached);
+}
+function clearSelection() {
+  state.anchor = null;
+  const old = [...state.selected];
+  state.selected.clear();
+  state.legs.clear();
+  old.forEach(restyle);
+  selectionChanged();
+}
+function selectionChanged() { updateSelectionInfo(); renderDetail(); }
+function updateSelectionInfo() {
+  const n = state.selected.size;
+  let feet = 0;
+  for (const k of state.selected) {
+    if (!state.sections.has(k)) continue;
+    const {data} = state.sections.get(k);
+    feet += data.legs ? data.legs[[...state.legs.get(k)][0]].len_ft : data.len_ft;
+  }
+  $('selection-text').textContent = n
+    ? n + ' segment' + (n > 1 ? 's' : '') + ' selected, ' + Math.round(feet).toLocaleString() + ' ft '
+    : 'No segments selected ';
+  $('btn-clear').disabled = !n;
+}
+
+// ---------------------------------------------------------------- document
+function rebuildUsage() {
+  state.usage = new Map();
+  for (const ind of state.doc ? state.doc.industries : []) {
+    for (const t of ind.tracks) {
+      const k = key(t.route, t.section);
+      if (!state.usage.has(k)) state.usage.set(k, []);
+      if (!state.usage.get(k).includes(ind)) state.usage.get(k).push(ind);
+    }
+  }
+}
+function updateFileBar() {
+  const name = state.path || (state.doc ? 'New file (not saved yet)' : 'No industry file loaded');
+  $('file-name').textContent = '‎' + (state.dirty ? '● ' : '') + name;
+  $('file-name').title = name;
+  $('btn-save').disabled = !state.doc || !state.dirty;
+  $('btn-saveas').disabled = !state.doc;
+  $('btn-verify').disabled = !state.doc;
+  $('btn-add-industry').disabled = !state.doc;
+  document.title = (state.dirty ? '* ' : '') + 'Run8 Industry Editor';
+}
+function markDirty() {
+  state.dirty = true;
+  state.verified = false;
+  if (state.issues) scheduleVerify();     // keep shown results up to date
+  updateFileBar();
+}
+function tracksChanged() {
+  markDirty(); rebuildUsage(); restyleAll(); renderLabels(); renderList(); renderDetail();
+}
+function setDocument(doc, path, mtime) {
+  map.closePopup();
+  closeIssues();
+  state.verified = false;
+  Object.assign(state, {doc, path, mtime, dirty: false, current: null});
+  state.shownRules.clear();
+  rebuildUsage(); restyleAll(); renderLabels(); renderList(); renderDetail(); updateFileBar();
+}
+const okToDiscard = async () => !state.dirty ||
+  await confirmModal('Unsaved changes', 'Discard the unsaved changes to the current industry file?', 'Discard');
+
+async function openFile(path) {
+  try {
+    const data = await api('/api/open', {path});
+    setDocument(data.doc, data.path, data.mtime);
+    status('Opened ' + data.doc.industries.length + ' industries');
+  } catch (e) { status('Could not open: ' + e.message, true); }
+}
+async function save(path, mtime, force) {
+  // Snapshot: edits made while the request is in flight must stay "unsaved".
+  const doc = state.doc, sent = JSON.stringify(doc);
+  try {
+    const result = await api('/api/save', {path, doc: JSON.parse(sent), mtime, force});
+    if (state.doc !== doc) return;
+    state.path = result.path;
+    state.mtime = result.mtime;
+    state.dirty = JSON.stringify(doc) !== sent;
+    updateFileBar();
+    const empty = JSON.parse(sent).industries.filter((i) => !i.tracks.length).length;
+    status('Saved ' + result.path +
+      (empty ? ' - note: ' + empty + ' industr' + (empty > 1 ? 'ies have' : 'y has') + ' no track segments' : ''));
+  } catch (e) {
+    if (e.status === 409) {
+      if (await confirmModal('Overwrite file?', e.message, 'Overwrite')) await save(path, mtime, true);
+    } else status('Could not save: ' + e.message, true);
+  }
+}
+// Selected (red) segments are not part of any industry until added, so never let a
+// save drop them silently. Returns false if the save should not go ahead.
+async function resolveSelection() {
+  const ind = state.current;
+  const pending = pendingParts(ind).length;
+  if (!pending) return true;
+  const buttons = [['Cancel', null], ['Save without them', 'skip', !ind]];
+  if (ind) buttons.push(['Add to this industry and save', 'add', true]);
+  const choice = await showModal('Selected segments not added', el('div', {textContent:
+    pending + ' selected segment(s) have not been added to ' +
+    (ind ? '"' + (ind.name || '(unnamed)') + '"' : 'an industry') +
+    ', so they will not be in the saved file.'}), buttons);
+  if (choice === 'add') return addSelectedTracks(ind);
+  return choice === 'skip';
+}
+
+async function saveAs() {
+  if (await resolveSelection() && await suggestVerify()) await chooseAndSave();
+}
+async function chooseAndSave() {
+  const suggested = state.path ? state.path.replace(/^.*[\\/]/, '') : 'Config.ind';
+  const path = await pickFile('Save industry file as', 'Save', suggested);
+  if (path) await save(path, path === state.path ? state.mtime : null, false);
+}
+async function saveCurrent() {
+  if (!await resolveSelection() || !await suggestVerify()) return;
+  await (state.path ? save(state.path, state.mtime, false) : chooseAndSave());
+}
+
+// ---------------------------------------------------------------- integrity check
+const issueLayer = L.layerGroup().addTo(map);
+let verifyTimer = null;
+
+// Returns the number of problems, or null if the check could not be completed.
+async function verify() {
+  clearTimeout(verifyTimer);
+  const doc = state.doc;
+  if (!doc) return null;
+  const sent = JSON.stringify(doc), industries = [...doc.industries];
+  let result;
+  try { result = await api('/api/verify', {doc: JSON.parse(sent)}); }
+  catch (e) { status('Could not verify: ' + e.message, true); return null; }
+  if (state.doc !== doc) return null;
+  if (JSON.stringify(doc) !== sent) { scheduleVerify(); return null; }   // edited meanwhile
+  state.issues = result.issues.map((issue) => ({...issue, industry: industries[issue.industry]}));
+  state.verified = true;
+  renderIssues(result.unchecked);
+  drawIssueCircles();
+  return state.issues.length;
+}
+function scheduleVerify() {
+  clearTimeout(verifyTimer);
+  verifyTimer = setTimeout(verify, 400);
+}
+function closeIssues() {
+  clearTimeout(verifyTimer);
+  state.issues = null;
+  $('verify-results').style.display = 'none';
+  issueLayer.clearLayers();
+}
+const regionName = (prefix) => {
+  const region = state.regions.find((r) => r.prefix === prefix);
+  return region ? region.name : 'Route ' + prefix;
+};
+const shownIssues = () => (state.issues || []).filter((issue) => state.showEnds || !issue.ends);
+function renderIssues(unchecked) {
+  const box = $('verify-results');
+  const count = state.issues.length;
+  const ends = state.issues.filter((issue) => issue.ends).length;
+  const rows = [el('div', {className: 'head'},
+    el('span', {textContent: count ? count + ' possible switch error' + (count > 1 ? 's' : '') : 'No switch problems found'}),
+    el('button', {textContent: 'Close', onclick: closeIssues}))];
+  if (unchecked.length)
+    rows.push(el('div', {className: 'muted', textContent: 'Not checked (no track loaded for): ' +
+      unchecked.map(regionName).join(', ')}));
+  if (ends) {
+    const toggle = el('input', {type: 'checkbox', checked: state.showEnds, onchange: () => {
+      state.showEnds = toggle.checked;
+      renderIssues(unchecked);
+      drawIssueCircles();
+    }});
+    rows.push(el('label', {style: 'display:block'}, toggle,
+      ' Include ' + ends + ' where track only stops at a switch'));
+  }
+  // Gaps and wrong routes first: they are the likelier mistakes.
+  for (const issue of shownIssues().sort((a, b) => a.ends - b.ends ||
+       a.industry.name.localeCompare(b.industry.name)))
+    rows.push(el('div', {className: 'issue', onclick: () => showIssue(issue)},
+      el('b', {textContent: (issue.industry.name || '(unnamed)')}),
+      el('span', {textContent: ' - switch ' + issue.section + ', ' + regionName(issue.route)}),
+      el('div', {className: 'muted', textContent: issue.problem})));
+  box.replaceChildren(...rows);
+  box.style.display = 'block';
+}
+// Circle every flagged switch whose region is on the map.
+function drawIssueCircles() {
+  issueLayer.clearLayers();
+  const done = new Set();
+  for (const issue of shownIssues()) {
+    const k = key(issue.route, issue.section);
+    if (done.has(k) || !state.sections.has(k)) continue;
+    done.add(k);
+    const path = state.sections.get(k).data.paths[0];
+    const a = path[Math.floor((path.length - 1) / 2)], b = path[Math.ceil((path.length - 1) / 2)];
+    issueLayer.addLayer(L.circleMarker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+      {renderer, radius: 18, color: '#ff1010', weight: 3, fill: false, interactive: false}));
+  }
+}
+async function showIssue(issue) {
+  const region = state.regions.find((r) => r.prefix === issue.route);
+  if (region && region.available) await setRegion(region.prefix, true);
+  if (!state.doc || !state.doc.industries.includes(issue.industry)) return;
+  selectIndustry(issue.industry, false);
+  fitKeys([key(issue.route, issue.section)]);
+}
+// Offered before a save; false means do not save.
+async function suggestVerify() {
+  if (state.verified) return true;
+  const choice = await showModal('Verify before saving?', el('div', {textContent:
+    'Verify integrity checks that industry track is carried through its switches.'}),
+    [['Cancel', null], ['Save anyway', 'save'], ['Verify first', 'verify', true]]);
+  if (choice !== 'verify') return choice === 'save';
+  const problems = await verify();
+  if (problems) status(problems + ' possible switch error(s) found - not saved yet. Save again to keep them.', true);
+  return problems === 0;
+}
+
+// ---------------------------------------------------------------- industry list
+const matches = (ind, text) => [ind.name, ind.tag, ind.local_name].some((v) => v.toLowerCase().includes(text));
+function renderList() {
+  const text = $('industry-filter').value.trim().toLowerCase();
+  const list = $('industry-list');
+  const scroll = list.scrollTop;
+  const rows = [];
+  const sorted = (state.doc ? state.doc.industries : []).filter((i) => !text || matches(i, text))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const ind of sorted) {
+    rows.push(el('div', {className: 'ind-row' + (ind === state.current ? ' active' : ''),
+        onclick: () => selectIndustry(ind, false)},   // show details; leave the view alone
+      el('span', {className: 'n', textContent: ind.name || '(unnamed)'}),
+      el('span', {className: 'muted', textContent: ind.tag}),
+      el('span', {className: 'muted', textContent: ind.tracks.length + ' trk'})));
+  }
+  list.replaceChildren(...rows);
+  list.scrollTop = scroll;
+}
+async function selectIndustry(ind, zoom) {
+  map.closePopup();
+  state.current = ind;
+  state.shownRules.clear();
+  restyleAll(); renderList(); renderDetail(); renderLabels();
+  const active = document.querySelector('.ind-row.active');
+  if (active) active.scrollIntoView({block: 'nearest'});
+  if (!zoom) return;
+  const needed = [...new Set(ind.tracks.map((t) => t.route))].filter((p) =>
+    !state.loaded.has(p) && state.regions.some((r) => r.prefix === p && r.available));
+  await Promise.all(needed.map((p) => setRegion(p, true)));
+  if (state.current === ind) fitKeys(ind.tracks.map((t) => key(t.route, t.section)));
+}
+
+function addIndustry() {
+  const ind = {reserved: 1, name: 'New Industry', local_name: '', tag: '', blocks: 0, tracks: [],
+    // Run8 files carry one (usually blank) rule per car type.
+    producers: Object.keys(state.carTypes).map((t) => ({...NEW_RULE, car_type: Number(t), tags: [], filters: []}))};
+  state.doc.industries.push(ind);
+  $('industry-filter').value = '';
+  markDirty(); selectIndustry(ind, false);
+}
+async function deleteIndustry(ind) {
+  if (!await confirmModal('Delete industry', 'Delete "' + ind.name + '" (' + ind.tracks.length +
+      ' track segments, and its producer rules)?', 'Delete')) return;
+  const at = state.doc.industries.indexOf(ind);
+  if (at < 0) return;
+  state.doc.industries.splice(at, 1);
+  state.current = null;
+  tracksChanged();
+}
+
+// Add the map selection to an industry, asking first if other industries use any of it.
+// `only` limits this to the given parts and leaves the rest of the selection alone.
+async function addSelectedTracks(ind, only) {
+  const adding = only || pendingParts(ind);
+  if (!adding.length) { status('Those segments are already in this industry'); return false; }
+  const conflicts = new Map();   // other industry -> [part]
+  for (const part of adding)
+    for (const other of state.usage.get(part.k) || [])
+      if (other !== ind && onLeg(other, part.k, part.leg))
+        conflicts.set(other, [...(conflicts.get(other) || []), part]);
+  let choice = 'keep';
+  if (conflicts.size) {
+    const label = (p) => p.k.replace(':', ' / ') + (p.leg === null ? '' : ' (' + legName(p.k, p.leg) + ')');
+    const body = el('div', null, el('div', {textContent: 'Some selected segments already belong to other industries:'}));
+    for (const [other, parts] of conflicts)
+      body.append(el('div', {style: 'margin-top:6px'}, el('b', {textContent: other.name + (other.tag ? ' [' + other.tag + ']' : '')}),
+        el('div', {className: 'muted', textContent: 'Sections: ' + parts.map(label).join(', ')})));
+    choice = await showModal('Segments already in use', body,
+      [['Cancel', null], ['Move here', 'move'], ['Keep both', 'keep', true]]);
+    if (!choice || !state.doc.industries.includes(ind)) return false;
+  }
+  if (choice === 'move')
+    for (const [other, parts] of conflicts)
+      other.tracks = other.tracks.filter((track) => !parts.some((p) => matchesPart(track, p.k, p.leg)));
+
+  const switches = new Map();    // new switch entry -> part, direction still to be set
+  let rerouted = 0;
+  for (const part of adding) {
+    const [route, section] = part.k.split(':').map(Number);
+    const existing = part.leg !== null && ind.tracks.find((track) => entryKey(track) === part.k);
+    const keepBoth = part.alongside || adding.filter((p) => p.k === part.k).length > 1;
+    if (existing && !keepBoth) {       // listed already, on the other route
+      existing.direction = sameWay(part.k, part.leg, existing.direction);
+      rerouted++;
+      continue;
+    }
+    const track = {reserved: 1, route, section, direction: state.newDirection};
+    ind.tracks.push(track);
+    if (part.leg !== null) switches.set(track, part);
+  }
+  // Those next to track already placed go first, so a run of switches follows on.
+  const placed = (track) => ind.tracks.some((o) => !switches.has(o) && o.route === track.route &&
+    state.sections.get(entryKey(track)).data.next.includes(o.section));
+  while (switches.size) {
+    const track = [...switches.keys()].find(placed) || switches.keys().next().value;
+    const part = switches.get(track);
+    // A switch listed on both routes points the same way on each.
+    const twin = ind.tracks.find((o) => o !== track && !switches.has(o) && entryKey(o) === part.k);
+    track.direction = twin ? sameWay(part.k, part.leg, twin.direction)
+      : switchDirection(ind, part.k, part.leg, switches);
+    switches.delete(track);
+  }
+  if (!only) clearSelection();
+  tracksChanged();
+  const added = adding.length - rerouted;
+  status([added ? 'Added ' + added + ' segment(s) to ' + ind.name : '',
+          rerouted ? 'Changed the route of ' + rerouted + ' switch(es) in ' + ind.name : '']
+    .filter(Boolean).join('. '));
+  return true;
+}
+
+// ---------------------------------------------------------------- detail pane
+function directionSelect(value, values, onChange) {
+  const options = [...new Set([...values, value])].sort((a, b) => a - b);
+  const select = el('select', {onchange: () => onChange(Number(select.value))},
+    ...options.map((v) => el('option', {value: v, textContent: v})));
+  select.value = value;
+  return select;
+}
+function textField(ind, label, prop) {
+  return el('div', {className: 'field'}, el('label', {textContent: label}),
+    el('input', {type: 'text', value: ind[prop],
+      oninput: (e) => { ind[prop] = e.target.value; markDirty(); renderList(); },
+      onchange: () => renderLabels()}));
+}
+const isBlank = (p) => !p.tags.length && !p.filters.length;
+const carName = (t) => state.carTypes[t] || 'Car type ' + t;
+
+function ruleCard(ind, rule) {
+  const number = (prop) => el('input', {type: 'number', value: rule[prop], min: 0, step: 1,
+    onchange: (e) => {
+      const v = Number(e.target.value);
+      if (e.target.value !== '' && Number.isInteger(v) && v >= 0 && v <= 2147483647) { rule[prop] = v; markDirty(); }
+      else e.target.value = rule[prop];
+    }});
+  // Lists are only re-split when edited, so untouched rules keep their exact stored form.
+  const listInput = (prop, separator, placeholder) => el('input', {type: 'text',
+    value: rule[prop].join(', '), placeholder,
+    onchange: (e) => {
+      rule[prop] = e.target.value.split(separator).map((s) => s.trim()).filter(Boolean);
+      // No renderDetail(): rebuilding here would swallow the click that ended the edit.
+      e.target.value = rule[prop].join(', ');
+      state.shownRules.add(rule); markDirty();
+    }});
+  const mode = el('select', {onchange: () => { rule.empties = Number(mode.value); markDirty(); }},
+    el('option', {value: 0, textContent: 'Loads'}), el('option', {value: 1, textContent: 'Empties'}));
+  if (rule.empties > 1) mode.append(el('option', {value: rule.empties, textContent: 'Empties (' + rule.empties + ')'}));
+  mode.value = rule.empties;
+  return el('div', {className: 'rule'},
+    el('div', {className: 'head'}, el('b', {textContent: carName(rule.car_type)}), mode,
+      el('button', {textContent: '✕', title: 'Clear this rule', onclick: () => {
+        Object.assign(rule, {empties: NEW_RULE.empties, hours: NEW_RULE.hours, capacity: NEW_RULE.capacity, tags: [], filters: []});
+        state.shownRules.delete(rule); markDirty(); renderDetail();
+      }})),
+    el('div', {className: 'line'}, el('label', {textContent: 'Hours'}), number('hours'),
+      el('span', {className: 'muted', textContent: 'Capacity'}), number('capacity')),
+    el('div', {className: 'line'}, el('label', {textContent: 'Tags'}), listInput('tags', /[,\s]+/, 'comma separated')),
+    el('div', {className: 'line'}, el('label', {textContent: 'Filters'}), listInput('filters', /,/, 'car .xml files, comma separated')));
+}
+
+function renderDetail() {
+  const pane = $('detail');
+  const scroll = pane.scrollTop;
+  const ind = state.current;
+  // Keep the track list where it was across redraws of the same industry.
+  const listScroll = ind && ind === state.detailFor && $('track-list') ? $('track-list').scrollTop : 0;
+  state.detailFor = ind;
+  if (!ind) {
+    pane.replaceChildren(el('div', {className: 'muted', textContent: state.doc
+      ? 'Pick an industry above, or create one with "+ Industry". Selected map segments can then be added to it.'
+      : 'Open an industry file, or press New.'}));
+    return;
+  }
+  const blocks = el('input', {type: 'checkbox', checked: !!ind.blocks,
+    onchange: () => { ind.blocks = blocks.checked ? 1 : 0; markDirty(); }});
+
+  // Only segments the industry does not have yet can be added.
+  const selectedCount = pendingParts(ind).length;
+  const addRow = el('div', {className: 'field'},
+    el('button', {className: 'primary', disabled: !selectedCount,
+      textContent: 'Add ' + (selectedCount || '') + ' selected segment' + (selectedCount === 1 ? '' : 's'),
+      onclick: () => addSelectedTracks(ind)}),
+    el('span', {className: 'muted', textContent: 'direction',
+      title: 'For plain track. A switch gets its value from the route you choose.'}),
+    directionSelect(state.newDirection, [0, 1], (v) => { state.newDirection = v; }));
+
+  const inSelection = ind.tracks.filter(isPicked).length;
+  const trackButtons = el('div', {className: 'field'},
+    el('button', {textContent: 'Remove selected (' + inSelection + ')', disabled: !inSelection, onclick: () => {
+      ind.tracks = ind.tracks.filter((t) => !isPicked(t));
+      clearSelection(); tracksChanged();
+    }}),
+    el('button', {textContent: 'Zoom to', disabled: !ind.tracks.length, onclick: () => selectIndustry(ind, true)}));
+
+  const table = el('table', null, el('tr', null, el('th', {textContent: 'Region'}), el('th', {textContent: 'Section'}),
+    el('th', {textContent: 'Direction'}), el('th')));
+  for (const track of ind.tracks) {
+    const k = key(track.route, track.section);
+    const region = state.regions.find((r) => r.prefix === track.route);
+    const missing = state.loaded.has(track.route) && !state.sections.has(k);
+    const route = isSwitch(k) ? legName(k, track.direction >> 1 ? 1 : 0) : '';
+    const row = el('tr', {className: isPicked(track) ? 'picked' : ''},
+      el('td', {textContent: region ? region.name : 'Route ' + track.route}),
+      el('td', null, el('a', {textContent: track.section + (missing ? ' (not found)' : ''), onclick: async () => {
+        if (region && region.available) await setRegion(region.prefix, true);
+        fitKeys([k]);
+      }})),
+      el('td', null, directionSelect(track.direction, route || (state.sections.get(k) || {data: {sw: true}}).data.sw
+          ? [0, 1, 2, 3] : [0, 1], (v) => { track.direction = v; tracksChanged(); }),
+        route ? el('span', {className: 'muted', textContent: ' ' + route}) : null),
+      el('td', null, el('button', {textContent: '✕', title: 'Remove segment', onclick: () => {
+        ind.tracks.splice(ind.tracks.indexOf(track), 1);
+        // Deselect too, or Save would warn that this segment "has not been added".
+        // (A section can be listed twice, with different directions.)
+        const leg = isSwitch(k) ? track.direction >> 1 : null;
+        if (!onLeg(ind, k, leg)) {
+          if (leg === null) state.selected.delete(k);
+          else if (state.legs.has(k)) {
+            state.legs.get(k).delete(leg);
+            if (!state.legs.get(k).size) { state.legs.delete(k); state.selected.delete(k); }
+          }
+        }
+        updateSelectionInfo();
+        tracksChanged();
+      }})));
+    row.dataset.key = k;
+    table.append(row);
+  }
+
+  const shown = ind.producers.filter((p) => !isBlank(p) || state.shownRules.has(p))
+    .sort((a, b) => carName(a.car_type).localeCompare(carName(b.car_type)));
+  const addRule = el('select', {onchange: () => {
+    const type = Number(addRule.value);
+    let rule = ind.producers.find((p) => p.car_type === type && !shown.includes(p));
+    if (!rule) { rule = {...NEW_RULE, car_type: type, tags: [], filters: []}; ind.producers.push(rule); markDirty(); }
+    state.shownRules.add(rule);
+    renderDetail();
+  }}, el('option', {value: '', textContent: '+ Add rule for car type...'}));
+  Object.entries(state.carTypes).filter(([t]) => !shown.some((p) => p.car_type === Number(t)))
+    .sort((a, b) => a[1].localeCompare(b[1]))
+    .forEach(([t, name]) => addRule.append(el('option', {value: t, textContent: name})));
+
+  pane.replaceChildren(
+    textField(ind, 'Name', 'name'),
+    textField(ind, 'Local symbol', 'local_name'),
+    textField(ind, 'Tag', 'tag'),
+    el('div', {className: 'field'}, el('label', {textContent: 'In blocks'}), blocks,
+      el('span', {className: 'muted', textContent: 'Process cars in blocks'})),
+    el('h4', {textContent: 'Track segments (' + ind.tracks.length + ')'}),
+    addRow, trackButtons, el('div', {id: 'track-list'}, table),
+    el('h4', {textContent: 'Producer rules (' + shown.length + ')'}),
+    ...shown.map((p) => ruleCard(ind, p)),
+    addRule,
+    el('h4', {textContent: 'Industry'}),
+    el('button', {textContent: 'Delete industry', onclick: () => deleteIndustry(ind)}));
+  pane.scrollTop = scroll;
+  $('track-list').scrollTop = listScroll;
+}
+
+// ---------------------------------------------------------------- search
+function search() {
+  const text = $('search').value.trim().toLowerCase();
+  const results = [];
+  if (/^\d+$/.test(text)) {
+    for (const prefix of state.loaded.keys()) {
+      const k = key(prefix, Number(text));
+      if (!state.sections.has(k)) continue;
+      const region = state.regions.find((r) => r.prefix === prefix);
+      results.push(el('div', {textContent: 'Section ' + text + ' - ' + region.name, onclick: () => {
+        fitKeys([k]);
+        if (isSwitch(k)) {
+          const path = state.sections.get(k).data.paths[0];
+          chooseRoute(k, L.latLng(path[0]));
+        } else { state.selected.add(k); restyle(k); selectionChanged(); }
+      }}));
+    }
+  }
+  if (text && state.doc)
+    for (const ind of state.doc.industries.filter((i) => matches(i, text)).slice(0, 10))
+      results.push(el('div', {textContent: ind.name + (ind.tag ? ' [' + ind.tag + ']' : ''),
+        onclick: () => selectIndustry(ind, true)}));
+  if (text && !results.length) results.push(el('div', {className: 'muted', textContent: 'No match'}));
+  $('search-results').replaceChildren(...results);
+}
+
+// ---------------------------------------------------------------- wiring
+function setTheme(mode) {
+  document.documentElement.setAttribute('data-theme', mode);
+  $('theme-toggle').checked = mode === 'dark';
+  try { localStorage.setItem('run8_theme', mode); } catch (e) { /* storage blocked */ }
+  redrawSignals();            // canvas colours are fixed when drawn
+  drawHashMarks();
+}
+let savedTheme = null;
+try { savedTheme = localStorage.getItem('run8_theme'); } catch (e) { /* storage blocked */ }
+setTheme(savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+
+$('theme-toggle').onchange = (e) => setTheme(e.target.checked ? 'dark' : 'light');
+$('opt-alternate').onchange = restyleAll;
+$('opt-industries').onchange = restyleAll;
+$('opt-labels').onchange = renderLabels;
+$('opt-signals').onchange = toggleSignals;
+$('opt-mileposts').onchange = toggleMileposts;
+$('sig-absolute').onchange = redrawSignals;
+$('sig-intermediate').onchange = redrawSignals;
+$('opacity').oninput = restyleAll;
+$('thickness').oninput = () => {
+  $('thickness-value').textContent = $('thickness').value + '%';
+  restyleAll();
+  drawHashMarks();
+};
+$('opt-hash').onchange = drawHashMarks;
+$('search').oninput = search;
+$('industry-filter').oninput = renderList;
+$('btn-clear').onclick = clearSelection;
+$('btn-add-industry').onclick = addIndustry;
+$('btn-new').onclick = async () => {
+  if (!await okToDiscard()) return;
+  setDocument({version: 1, industries: []}, null, null);
+  markDirty();
+};
+$('btn-open').onclick = async () => {
+  if (!await okToDiscard()) return;
+  const path = await pickFile('Open industry file', 'Open');
+  if (path) await openFile(path);
+};
+$('btn-save').onclick = saveCurrent;
+$('btn-saveas').onclick = saveAs;
+$('btn-verify').onclick = verify;
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (document.activeElement) document.activeElement.blur();  // commit the field being typed in
+    if (state.doc && !modalClose) saveCurrent();
+  } else if (e.key === 'Escape') {
+    if (modalClose) closeModal(null);
+    else if (chooser && chooser.isOpen()) map.closePopup();
+    else clearSelection();
+  }
+});
+window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+for (const [label, family] of [['Track', 'track'], ['Switch', 'switch'], ['In an industry', 'industry'],
+                               ['Current industry', 'current'], ['Selected', 'selected']])
+  $('legend').append(el('div', null,
+    el('span', {className: 'swatch', style: 'background:' + PALETTE[family][0]}),
+    el('span', {className: 'swatch', style: 'background:' + PALETTE[family][1]}), ' ' + label));
+
+async function init() {
+  try {
+    const info = await api('/api/state');
+    state.regions = info.regions;
+    state.carTypes = info.car_types;
+    state.signalStyle = info.signal_style;
+    $('sig-intermediate').checked = info.signal_style.show_intermediate;
+    for (const region of state.regions) {
+      const box = el('input', {type: 'checkbox', disabled: !region.available,
+        onchange: (e) => setRegion(region.prefix, e.target.checked)});
+      box.dataset.prefix = region.prefix;
+      $('region-list').append(el('label', null, box,
+        ' ' + region.name + (region.available ? '' : ' (no track file)')));
+    }
+    updateFileBar(); renderDetail(); updateSelectionInfo();
+    if (info.default_file) await openFile(info.default_file);
+    let wanted = state.regions.filter((r) => r.available && r.enabled);
+    if (!wanted.length) wanted = state.regions.filter((r) => r.available).slice(0, 1);
+    await Promise.all(wanted.map((r) => setRegion(r.prefix, true)));
+    fitKeys(state.sections.keys());
+  } catch (e) { status(e.message, true); }
+}
+init();
+</script>
+</body>
+</html>
