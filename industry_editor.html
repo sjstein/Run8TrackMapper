@@ -319,6 +319,29 @@ function sectionTooltip(k) {
   return box;
 }
 
+// Keep a layer's open tooltip above the pointer: an enlarged cursor grows down and
+// to the right of its hot spot, so above stays readable at any cursor size. With no
+// room above (top of the map) it goes to the left instead, or well to the right in
+// the top-left corner.
+function placeTooltip(layer, latlng) {
+  const tip = layer.getTooltip();
+  const box = tip && tip.getElement();
+  if (!box) return;
+  const at = map.latLngToContainerPoint(latlng);
+  const width = box.offsetWidth, height = box.offsetHeight;
+  const down = Math.max(0, height / 2 + 4 - at.y);      // keeps a side tooltip on the map
+  let direction = 'top';
+  let offset = [Math.max(0, width / 2 + 4 - at.x) +     // slide in from the side edges
+                Math.min(0, map.getSize().x - 4 - width / 2 - at.x), -8];
+  if (at.y < height + 18) {
+    const left = at.x > width + 18;
+    direction = left ? 'left' : 'right';
+    offset = [left ? -8 : 48, down];
+  }
+  Object.assign(tip.options, {direction, offset: L.point(offset)});
+  tip.setLatLng(latlng);                                // redraws with the new placement
+}
+
 // The segment tooltip waits until the pointer has stayed on the segment for a while.
 function delayedTooltip(layer, content) {
   let timer = null, at = null;
@@ -326,9 +349,12 @@ function delayedTooltip(layer, content) {
   layer.on('mouseover', (e) => {
     cancel();
     at = e.latlng;
-    timer = setTimeout(() => layer.bindTooltip(content(), {sticky: true}).openTooltip(at), TOOLTIP_DELAY_MS);
+    timer = setTimeout(() => {
+      layer.bindTooltip(content(), {sticky: true, direction: 'top'}).openTooltip(at);
+      placeTooltip(layer, at);
+    }, TOOLTIP_DELAY_MS);
   });
-  layer.on('mousemove', (e) => { at = e.latlng; });
+  layer.on('mousemove', (e) => { at = e.latlng; placeTooltip(layer, at); });
   layer.on('mouseout remove', cancel);
 }
 
@@ -360,7 +386,8 @@ function signalLayers(signal) {
       : L.circle(along(offset + i * step), {...options, radius, weight: 2});
     head.bindTooltip(el('div', null, el('b', {textContent: text}), el('div', {textContent:
       (signal.type === 'absolute' ? 'Absolute' : 'Intermediate') + (signal.model ? ' - ' + signal.model : '')})),
-      {sticky: true});
+      {sticky: true, direction: 'top'});
+    head.on('mouseover mousemove', (e) => placeTooltip(head, e.latlng));
     parts.push(head);
   }
   return parts;
