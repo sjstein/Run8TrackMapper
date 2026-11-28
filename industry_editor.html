@@ -35,6 +35,12 @@ button.primary:hover:not(:disabled){ background:var(--accent); filter:brightness
 input[type=checkbox],input[type=range]{ padding:0; }
 #file-name{ width:100%; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; direction:rtl; text-align:left; }
+#verify-results{ display:none; flex:none; max-height:24vh; overflow-y:auto; padding:6px 10px;
+  border-bottom:2px solid var(--border); }
+#verify-results .head{ display:flex; justify-content:space-between; align-items:center; gap:8px;
+  font-weight:bold; }
+#verify-results .issue{ cursor:pointer; padding:3px 0; border-top:1px solid var(--border); }
+#verify-results .issue:hover{ background:var(--hover-bg); }
 #industry-filter{ flex:1; }
 #industry-list{ overflow-y:auto; flex:0 0 28%; min-height:90px; border-bottom:2px solid var(--border); }
 .ind-row{ padding:3px 10px; cursor:pointer; display:flex; gap:8px; border-bottom:1px solid var(--border); }
@@ -111,8 +117,10 @@ html[data-theme="dark"] .milepost-label{ color:#eee;
     <button id="btn-open">Open&hellip;</button>
     <button id="btn-save" class="primary" disabled>Save</button>
     <button id="btn-saveas" disabled>Save As&hellip;</button>
+    <button id="btn-verify" disabled title="Check that industry track is carried through its switches. Do this before saving.">Verify integrity</button>
     <div id="file-name">No industry file loaded</div>
   </div>
+  <div id="verify-results"></div>
   <div class="bar">
     <input id="industry-filter" type="text" placeholder="Filter industries (name, tag, local)">
     <button id="btn-add-industry" disabled>+ Industry</button>
@@ -181,6 +189,9 @@ const state = {
   loaded: new Map(),          // prefix -> L.layerGroup
   usage: new Map(),           // key -> [industry, ...]
   newDirection: 0,
+  issues: null,               // last integrity check; null when not being shown
+  showEnds: true,             // include switches that track merely stops at
+  verified: false,            // checked since the last edit
   shownRules: new Set(),      // blank rules the user asked to see
   signalStyle: null,
   signals: new Map(),         // prefix -> {data, group} (data null while loading)
@@ -589,6 +600,7 @@ async function setRegion(prefix, on) {
       state.selected.delete(k);          // never keep an invisible selection
       state.legs.delete(k);
     }
+    drawIssueCircles();
     renderLabels(); renderDetail(); updateSelectionInfo();
     return;
   }
@@ -624,6 +636,7 @@ async function setRegion(prefix, on) {
     await loadSignals(prefix);
     redrawSignals();
     renderLabels(); renderDetail(); updateSelectionInfo();
+    drawIssueCircles();                 // above the newly drawn track
   } catch (e) {
     state.loaded.delete(prefix);
     if (checkbox) checkbox.checked = false;
@@ -775,16 +788,24 @@ function chooseRoute(k, latlng) {
     if (on) lines[leg].bringToFront();
   };
   const order = data.legs[0].diverging ? [1, 0] : [0, 1];      // Straight first
+  const picked = state.legs.get(k) || new Set();
+  const routeButton = (label, legs, props) => {
+    const chosen = picked.size === legs.length && legs.every((leg) => picked.has(leg));
+    const button = el('button', {...props, onclick: () => toggleLeg(k, legs),
+      onmouseenter: () => legs.forEach((leg) => emphasise(leg, true)),
+      onmouseleave: () => legs.forEach((leg) => emphasise(leg, false))},
+      ...legs.map((leg) => el('span', {className: 'swatch', style: 'background:' + ROUTE_COLORS[legName(k, leg)]})),
+      ' ' + (chosen ? '✓ ' : '') + label);
+    button.dataset.route = label.toLowerCase();
+    return button;
+  };
   const buttons = order.map((leg) => {
     const name = legName(k, leg);
-    const chosen = state.legs.has(k) && state.legs.get(k).has(leg);
-    const button = el('button', {onclick: () => toggleLeg(k, leg),
-      onmouseenter: () => emphasise(leg, true), onmouseleave: () => emphasise(leg, false)},
-      el('span', {className: 'swatch', style: 'background:' + ROUTE_COLORS[name]}),
-      ' ' + (chosen ? '✓ ' : '') + name[0].toUpperCase() + name.slice(1));
-    button.dataset.route = name;
-    return button;
+    return routeButton(name[0].toUpperCase() + name.slice(1), [leg]);
   });
+  const both = bothAllowed(k);
+  buttons.push(routeButton('Both', order, {disabled: !both, title: both ? ''
+    : 'For track that continues from the points through both routes. Add or select that track first.'}));
   chooser = L.popup({autoPanPaddingTopLeft: [20, 20], autoPanPaddingBottomRight: [260, 20]})
     .setLatLng(latlng)
     .setContent(el('div', {className: 'route-chooser'},
@@ -793,19 +814,45 @@ function chooseRoute(k, latlng) {
   chooser.openOn(map);
 }
 
-// A switch is listed once per industry, so choosing the other route for one the
-// current industry already has changes that entry rather than adding another.
-async function toggleLeg(k, leg) {
+// Does the track in `has` lie beyond one side of a switch (0 points, 1 leg 0,
+// 2 leg 1), directly or through a short run of other switches?
+function reaches(k, side, has, crossed = 0) {
+  const {prefix, data} = state.sections.get(k);
+  return !!data.sides && data.sides[side].some((id) => {
+    const next = key(prefix, id);
+    if (has.has(next)) return true;
+    const other = state.sections.has(next) && state.sections.get(next).data;
+    if (!other || !other.sides || crossed >= 2) return false;
+    const entry = other.sides.findIndex((ids) => ids.includes(data.id));
+    return entry >= 0 && (entry === 0 ? [1, 2] : [0]).some((x) => reaches(next, x, has, crossed + 1));
+  });
+}
+// A switch is listed on both routes only where the industry continues from the
+// points through both of them (or the file already lists it that way).
+function bothAllowed(k) {
+  const ind = state.current;
+  if (ind && onLeg(ind, k, 0) && onLeg(ind, k, 1)) return true;
+  const has = new Set([...(ind ? ind.tracks.map(entryKey) : []), ...state.selected]);
+  has.delete(k);
+  return [0, 1, 2].every((side) => reaches(k, side, has));
+}
+
+// Choosing a single other route for a switch the current industry already has
+// changes that entry; Both adds the second route alongside it.
+async function toggleLeg(k, legs) {
   map.closePopup();
   const ind = state.current;
-  const reroute = !!ind && ind.tracks.some((track) => entryKey(track) === k) && !onLeg(ind, k, leg);
-  if (reroute && !await addSelectedTracks(ind, [{k, leg}])) return;
-  // One route at a time: picking the chosen one again deselects the switch.
-  if (!reroute && state.legs.has(k) && state.legs.get(k).has(leg)) {
+  const missing = ind && ind.tracks.some((track) => entryKey(track) === k)
+    ? legs.filter((leg) => !onLeg(ind, k, leg)) : [];
+  if (missing.length && !await addSelectedTracks(ind,
+      missing.map((leg) => ({k, leg, alongside: legs.length > 1})))) return;
+  const picked = state.legs.get(k);
+  // Picking what is already chosen deselects the switch.
+  if (!missing.length && picked && picked.size === legs.length && legs.every((leg) => picked.has(leg))) {
     state.legs.delete(k);
     state.selected.delete(k);
   } else {
-    state.legs.set(k, new Set([leg]));
+    state.legs.set(k, new Set(legs));
     state.selected.add(k);
   }
   state.anchor = null;                   // a fill cannot start from a switch
@@ -925,15 +972,23 @@ function updateFileBar() {
   $('file-name').title = name;
   $('btn-save').disabled = !state.doc || !state.dirty;
   $('btn-saveas').disabled = !state.doc;
+  $('btn-verify').disabled = !state.doc;
   $('btn-add-industry').disabled = !state.doc;
   document.title = (state.dirty ? '* ' : '') + 'Run8 Industry Editor';
 }
-function markDirty() { state.dirty = true; updateFileBar(); }
+function markDirty() {
+  state.dirty = true;
+  state.verified = false;
+  if (state.issues) scheduleVerify();     // keep shown results up to date
+  updateFileBar();
+}
 function tracksChanged() {
   markDirty(); rebuildUsage(); restyleAll(); renderLabels(); renderList(); renderDetail();
 }
 function setDocument(doc, path, mtime) {
   map.closePopup();
+  closeIssues();
+  state.verified = false;
   Object.assign(state, {doc, path, mtime, dirty: false, current: null});
   state.shownRules.clear();
   rebuildUsage(); restyleAll(); renderLabels(); renderList(); renderDetail(); updateFileBar();
@@ -984,7 +1039,7 @@ async function resolveSelection() {
 }
 
 async function saveAs() {
-  if (await resolveSelection()) await chooseAndSave();
+  if (await resolveSelection() && await suggestVerify()) await chooseAndSave();
 }
 async function chooseAndSave() {
   const suggested = state.path ? state.path.replace(/^.*[\\/]/, '') : 'Config.ind';
@@ -992,8 +1047,106 @@ async function chooseAndSave() {
   if (path) await save(path, path === state.path ? state.mtime : null, false);
 }
 async function saveCurrent() {
-  if (!await resolveSelection()) return;
+  if (!await resolveSelection() || !await suggestVerify()) return;
   await (state.path ? save(state.path, state.mtime, false) : chooseAndSave());
+}
+
+// ---------------------------------------------------------------- integrity check
+const issueLayer = L.layerGroup().addTo(map);
+let verifyTimer = null;
+
+// Returns the number of problems, or null if the check could not be completed.
+async function verify() {
+  clearTimeout(verifyTimer);
+  const doc = state.doc;
+  if (!doc) return null;
+  const sent = JSON.stringify(doc), industries = [...doc.industries];
+  let result;
+  try { result = await api('/api/verify', {doc: JSON.parse(sent)}); }
+  catch (e) { status('Could not verify: ' + e.message, true); return null; }
+  if (state.doc !== doc) return null;
+  if (JSON.stringify(doc) !== sent) { scheduleVerify(); return null; }   // edited meanwhile
+  state.issues = result.issues.map((issue) => ({...issue, industry: industries[issue.industry]}));
+  state.verified = true;
+  renderIssues(result.unchecked);
+  drawIssueCircles();
+  return state.issues.length;
+}
+function scheduleVerify() {
+  clearTimeout(verifyTimer);
+  verifyTimer = setTimeout(verify, 400);
+}
+function closeIssues() {
+  clearTimeout(verifyTimer);
+  state.issues = null;
+  $('verify-results').style.display = 'none';
+  issueLayer.clearLayers();
+}
+const regionName = (prefix) => {
+  const region = state.regions.find((r) => r.prefix === prefix);
+  return region ? region.name : 'Route ' + prefix;
+};
+const shownIssues = () => (state.issues || []).filter((issue) => state.showEnds || !issue.ends);
+function renderIssues(unchecked) {
+  const box = $('verify-results');
+  const count = state.issues.length;
+  const ends = state.issues.filter((issue) => issue.ends).length;
+  const rows = [el('div', {className: 'head'},
+    el('span', {textContent: count ? count + ' possible switch error' + (count > 1 ? 's' : '') : 'No switch problems found'}),
+    el('button', {textContent: 'Close', onclick: closeIssues}))];
+  if (unchecked.length)
+    rows.push(el('div', {className: 'muted', textContent: 'Not checked (no track loaded for): ' +
+      unchecked.map(regionName).join(', ')}));
+  if (ends) {
+    const toggle = el('input', {type: 'checkbox', checked: state.showEnds, onchange: () => {
+      state.showEnds = toggle.checked;
+      renderIssues(unchecked);
+      drawIssueCircles();
+    }});
+    rows.push(el('label', {style: 'display:block'}, toggle,
+      ' Include ' + ends + ' where track only stops at a switch'));
+  }
+  // Gaps and wrong routes first: they are the likelier mistakes.
+  for (const issue of shownIssues().sort((a, b) => a.ends - b.ends ||
+       a.industry.name.localeCompare(b.industry.name)))
+    rows.push(el('div', {className: 'issue', onclick: () => showIssue(issue)},
+      el('b', {textContent: (issue.industry.name || '(unnamed)')}),
+      el('span', {textContent: ' - switch ' + issue.section + ', ' + regionName(issue.route)}),
+      el('div', {className: 'muted', textContent: issue.problem})));
+  box.replaceChildren(...rows);
+  box.style.display = 'block';
+}
+// Circle every flagged switch whose region is on the map.
+function drawIssueCircles() {
+  issueLayer.clearLayers();
+  const done = new Set();
+  for (const issue of shownIssues()) {
+    const k = key(issue.route, issue.section);
+    if (done.has(k) || !state.sections.has(k)) continue;
+    done.add(k);
+    const path = state.sections.get(k).data.paths[0];
+    const a = path[Math.floor((path.length - 1) / 2)], b = path[Math.ceil((path.length - 1) / 2)];
+    issueLayer.addLayer(L.circleMarker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+      {renderer, radius: 18, color: '#ff1010', weight: 3, fill: false, interactive: false}));
+  }
+}
+async function showIssue(issue) {
+  const region = state.regions.find((r) => r.prefix === issue.route);
+  if (region && region.available) await setRegion(region.prefix, true);
+  if (!state.doc || !state.doc.industries.includes(issue.industry)) return;
+  selectIndustry(issue.industry, false);
+  fitKeys([key(issue.route, issue.section)]);
+}
+// Offered before a save; false means do not save.
+async function suggestVerify() {
+  if (state.verified) return true;
+  const choice = await showModal('Verify before saving?', el('div', {textContent:
+    'Verify integrity checks that industry track is carried through its switches.'}),
+    [['Cancel', null], ['Save anyway', 'save'], ['Verify first', 'verify', true]]);
+  if (choice !== 'verify') return choice === 'save';
+  const problems = await verify();
+  if (problems) status(problems + ' possible switch error(s) found - not saved yet. Save again to keep them.', true);
+  return problems === 0;
 }
 
 // ---------------------------------------------------------------- industry list
@@ -1077,7 +1230,8 @@ async function addSelectedTracks(ind, only) {
   for (const part of adding) {
     const [route, section] = part.k.split(':').map(Number);
     const existing = part.leg !== null && ind.tracks.find((track) => entryKey(track) === part.k);
-    if (existing) {              // listed already, on the other route
+    const keepBoth = part.alongside || adding.filter((p) => p.k === part.k).length > 1;
+    if (existing && !keepBoth) {       // listed already, on the other route
       existing.direction = sameWay(part.k, part.leg, existing.direction);
       rerouted++;
       continue;
@@ -1092,7 +1246,10 @@ async function addSelectedTracks(ind, only) {
   while (switches.size) {
     const track = [...switches.keys()].find(placed) || switches.keys().next().value;
     const part = switches.get(track);
-    track.direction = switchDirection(ind, part.k, part.leg, switches);
+    // A switch listed on both routes points the same way on each.
+    const twin = ind.tracks.find((o) => o !== track && !switches.has(o) && entryKey(o) === part.k);
+    track.direction = twin ? sameWay(part.k, part.leg, twin.direction)
+      : switchDirection(ind, part.k, part.leg, switches);
     switches.delete(track);
   }
   if (!only) clearSelection();
@@ -1321,6 +1478,7 @@ $('btn-open').onclick = async () => {
 };
 $('btn-save').onclick = saveCurrent;
 $('btn-saveas').onclick = saveAs;
+$('btn-verify').onclick = verify;
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();

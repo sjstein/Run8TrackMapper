@@ -794,8 +794,18 @@ python run8industryEditor.py <config.ini> [--industry-file FILE] [--port 8010] [
   per switch (`switch_legs`), the page keeps the choice in `state.legs`, and `switchDirection`
   takes the low bit from neighbouring segments already in the industry.
   The editor lists a switch once per industry: choosing the other route for one already there
-  changes that entry's direction at once (`sameWay` keeps it pointing the same way). Files that
-  already list a switch twice are left as they are.
+  changes that entry's direction at once (`sameWay` keeps it pointing the same way). The one
+  exception is **Both** (two entries), enabled only where the industry plus the selection has
+  track on all three sides (`bothAllowed`). Existing double listings are left as they are.
+- **Verify integrity** (`verify_industries`, `POST /api/verify`): per industry, a switch with its
+  track beyond the points side AND beyond a leg must be listed on that leg (both legs = both
+  entries). Looks through up to `MAX_SWITCH_RUN` back-to-back switches; plain track outside the
+  industry ends the search. Track directly butting up to a switch (a listed switch counts, on its
+  listed route) also needs it listed: on that leg if it meets one leg, on either route if it meets
+  the points side or both legs without it. Issues where the track merely stops at an unlisted
+  switch carry `ends` - very common in shipped files, so the page sorts them last and can hide
+  them. Sides come from node positions (`switch_sides`), not node numbers. Results list + red
+  circles, re-run after edits; Save offers to verify unchecked changes.
   New industries get one blank producer rule per car type, matching existing files.
 - Saves are atomic, keep `<file>.bak` (previous) and `<file>.orig` (first-ever), and ask before
   overwriting a file that changed on disk. The server binds to 127.0.0.1 only and requires a

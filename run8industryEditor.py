@@ -36,6 +36,8 @@ PAGE_FILE = APP_DIR / "industry_editor.html"
 LEAFLET_DIR = APP_DIR / "vendor" / "leaflet"
 MAX_BODY = 64 * 1024 * 1024
 JOIN_TOLERANCE_M = 2.0  # path ends this close are treated as connected segments
+NODE_TOLERANCE_M = 0.5  # a neighbour's node this close to a switch end is joined there
+MAX_SWITCH_RUN = 3      # back-to-back switches the integrity check will look through
 
 
 def assign_shades(section_paths):
@@ -125,6 +127,125 @@ def switch_legs(section, extracted, point):
     return legs
 
 
+def switch_sides(section, raw, point):
+    """Which sections join each side of a switch: [points, leg 0, leg 1].
+
+    raw maps section number to track-database section. Node numbering does not say
+    which end of a leg is at the points, so the two legs' shared end is found by
+    position. Returns None if the switch has no shared end.
+    """
+    if len(section.nodes) != 4:
+        return None
+    ends = [point(n) for n in section.nodes]
+
+    def gap(a, b):
+        return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+    shared = next(((i, j) for i in (0, 1) for j in (2, 3)
+                   if gap(ends[i], ends[j]) < NODE_TOLERANCE_M), None)
+    if shared is None:
+        return None
+    i, j = shared
+    targets = [ends[i], ends[i ^ 1], ends[j ^ 1]]   # points, far end of leg 0, of leg 1
+    sides = [[], [], []]
+    for number in sorted(set(section.next_section)):
+        if number == section.index or number not in raw:
+            continue
+        positions = [point(n) for n in raw[number].nodes]
+        distance, side = min((gap(target, p), k)
+                             for k, target in enumerate(targets) for p in positions)
+        if distance < NODE_TOLERANCE_M:
+            sides[side].append(number)
+    return sides
+
+
+def verify_industries(industries, topology):
+    """Find switches an industry's track reaches without being lined for it.
+
+    topology: {route: {switch section: {"sides": [points, leg0, leg1],
+                                        "diverging": [bool, bool]}}}
+    Where the industry has track beyond both the points side and a leg, the switch
+    must be listed on that leg (on both, if the track continues through both).
+    Track that only butts up to a switch needs it listed too: on that leg if it
+    meets one leg, on either route if it meets the points side or both legs.
+    Routes missing from topology are skipped. Each issue's "ends" is True when the
+    track merely stops at an unlisted switch, which is far more often intended.
+    """
+    joined = {}                      # (route, neighbour) -> switches it joins
+    for route, switches in topology.items():
+        for number, info in switches.items():
+            for side in info["sides"]:
+                for other in side:
+                    joined.setdefault((route, other), set()).add(number)
+    issues = []
+    for index, industry in enumerate(industries):
+        listed = {}                  # (route, section) -> set of legs listed
+        for track in industry["tracks"]:
+            listed.setdefault((track["route"], track["section"]), set()).add(
+                track["direction"] >> 1)
+
+        # Switches near the industry: listed, or joined to its track by up to a
+        # run of other switches.
+        candidates = {k for k in listed if k[1] in topology.get(k[0], {})}
+        frontier = set(listed)
+        for _ in range(MAX_SWITCH_RUN):
+            frontier = {(route, n) for route, section in frontier
+                        for n in joined.get((route, section), ())} - candidates
+            candidates |= frontier
+
+        def reaches(route, number, side, crossed):
+            switches = topology[route]
+            for other in switches[number]["sides"][side]:
+                legs = listed.get((route, other))
+                if other not in switches:
+                    if legs is not None:
+                        return True
+                    continue
+                entry = next((k for k, ids in enumerate(switches[other]["sides"])
+                              if number in ids), None)
+                if entry is None:
+                    continue
+                if legs is not None:
+                    if entry == 0 or entry - 1 in legs:
+                        return True
+                elif crossed + 1 < MAX_SWITCH_RUN:
+                    # A train cannot go from one leg of a switch to the other.
+                    for leaving in ((1, 2) if entry == 0 else (0,)):
+                        if reaches(route, other, leaving, crossed + 1):
+                            return True
+            return False
+
+        for route, number in sorted(candidates):
+            info = topology[route][number]
+            through = set()
+            if reaches(route, number, 0, 0):
+                through = {leg for leg in (0, 1) if reaches(route, number, leg + 1, 0)}
+            # Track directly against each side, without looking past other switches.
+            beside = [reaches(route, number, side, MAX_SWITCH_RUN - 1) for side in range(3)]
+            butting = {leg for leg in (0, 1) if beside[leg + 1]}
+            needed = through or (butting if len(butting) == 1 else set())
+            have = {1 if leg else 0 for leg in listed.get((route, number), ())}
+            if needed <= have and (have or not any(beside)):
+                continue
+            names = ["diverging" if d else "straight" for d in info["diverging"]]
+            if not through:
+                if needed:
+                    problem = (f"Track butts up to the {names[min(needed)]} route, but the switch is " +
+                               (f"listed {names[min(have)]}" if have else "not listed"))
+                else:
+                    problem = "Track butts up to the switch, but the switch is not listed"
+            elif len(needed) == 2:
+                problem = ("Track continues through both routes; " +
+                           (f"only {names[min(have)]} is listed" if have else "switch is not listed"))
+            else:
+                wanted = names[min(needed)]
+                problem = (f"Listed {names[min(have)]}, but the track runs through the {wanted} route"
+                           if have else f"Switch is not listed; track runs through its {wanted} route")
+            issues.append({"industry": index, "route": route, "section": number,
+                           "problem": problem, "ends": not through and not have})
+    return issues
+
+
 class TrackStore:
     """Per-region track geometry and signals, extracted on first request and cached."""
 
@@ -133,6 +254,7 @@ class TrackStore:
         self.regions = {r.route_prefix: r for r in config.regions}
         self.colors = config.colors
         self._cache = {}
+        self._topology = {}  # prefix -> switch connections, filled with _cache
         self._signals = {}
         self._mileposts = {}
         self._lock = threading.Lock()
@@ -193,6 +315,7 @@ class TrackStore:
                         self.tile.home_tile, self.tile.tile_width, self.tile.tile_height)
                     return [round(y, 2), round(x, 2)]
                 out = []
+                topology = {}
                 for s in sections:
                     paths = [[[round(y, 2), round(x, 2)] for x, y in p]
                              for p in s.paths if p]
@@ -202,6 +325,12 @@ class TrackStore:
                              "sw": bool(s.is_switch), "shade": shades[s.id],
                              "next": links.get(s.id, [])}
                     legs = switch_legs(raw[s.id], s, point) if s.is_switch else None
+                    sides = switch_sides(raw[s.id], raw, point) if legs else None
+                    if sides:
+                        entry["sides"] = sides
+                        topology[s.id] = {
+                            "sides": sides,
+                            "diverging": [leg["diverging"] for leg in legs]}
                     if legs:
                         entry["legs"] = legs
                         entry["len_ft"] = next(
@@ -209,8 +338,23 @@ class TrackStore:
                     else:
                         entry["ends"] = [point(n) for n in raw[s.id].nodes[:2]]
                     out.append(entry)
+                self._topology[prefix] = topology
                 self._cache[prefix] = json.dumps(out, separators=(",", ":")).encode()
             return self._cache[prefix]
+
+    def verify(self, doc):
+        """Integrity check of an industry document against every region it uses."""
+        industries = doc["industries"]
+        used = {t["route"] for i in industries for t in i["tracks"]}
+        topology, unchecked = {}, []
+        for prefix in sorted(used):
+            region = self.regions.get(prefix)
+            if region is None or not region.track_database.exists():
+                unchecked.append(prefix)
+                continue
+            self.sections_json(prefix)
+            topology[prefix] = self._topology[prefix]
+        return {"issues": verify_industries(industries, topology), "unchecked": unchecked}
 
 
 def _ind_path(text):
@@ -361,6 +505,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if self.path == "/api/open":
                 return self._json(open_industry_file(body.get("path")))
+            if self.path == "/api/verify":
+                return self._json(self.server.tracks.verify(body.get("doc")))
             if self.path == "/api/save":
                 result = save_industry_file(body.get("path"), body.get("doc"),
                                             body.get("mtime"), bool(body.get("force")))

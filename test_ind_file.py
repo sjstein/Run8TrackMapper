@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 import ind_file
-from run8industryEditor import SaveConflict, assign_shades, open_industry_file, save_industry_file
+from run8industryEditor import (SaveConflict, assign_shades, open_industry_file,
+                                save_industry_file, verify_industries)
 
 
 def sample_doc():
@@ -93,6 +94,58 @@ class ShadeTests(unittest.TestCase):
         shades = assign_shades(paths)
         for a, b in ((1, 2), (1, 4), (2, 4), (2, 3)):
             self.assertNotEqual(shades[a], shades[b])
+
+
+class VerifyTests(unittest.TestCase):
+    # 1 -- [10] -- 2 (leg 0, straight)        10's leg 1 leads to switch 11,
+    #         \-- [11] -- 3 (leg 0)           whose routes lead to 3 and 4.
+    #                 \-- 4 (leg 1)
+    TOPOLOGY = {7: {
+        10: {"sides": [[1], [2], [11]], "diverging": [False, True]},
+        11: {"sides": [[10], [3], [4]], "diverging": [False, True]},
+    }}
+
+    def check(self, *entries):
+        tracks = [{"route": 7, "section": s, "direction": d} for s, d in entries]
+        return {i["section"]: i["problem"]
+                for i in verify_industries([{"tracks": tracks}], self.TOPOLOGY)}
+
+    def test_lined_switch_passes(self):
+        self.assertEqual(self.check((1, 0), (10, 1), (2, 0)), {})
+
+    def test_missing_and_wrong_route(self):
+        self.assertIn("not listed", self.check((1, 0), (2, 0))[10])
+        self.assertIn("Listed diverging", self.check((1, 0), (10, 2), (2, 0))[10])
+
+    def test_both_routes(self):
+        self.assertIn("only straight", self.check((1, 0), (10, 0), (2, 0), (11, 0), (3, 0))[10])
+        self.assertEqual(self.check((1, 0), (10, 0), (10, 2), (2, 0), (11, 0), (3, 0)), {})
+
+    def test_back_to_back_switches_are_followed(self):
+        problems = self.check((1, 0), (4, 0))
+        self.assertEqual(sorted(problems), [10, 11])
+        self.assertIn("diverging", problems[10])
+
+    def test_track_butting_up_to_a_switch(self):
+        self.assertIn("butts up to the switch", self.check((1, 0))[10])      # points side
+        self.assertIn("straight route, but the switch is not listed", self.check((2, 0))[10])
+        self.assertIn("listed diverging", self.check((2, 0), (10, 2))[10])
+        self.assertEqual(self.check((2, 0), (10, 0)), {})
+        self.assertNotIn(10, self.check((1, 0), (10, 2)))                   # either route
+        # a listed switch is industry track too, on its listed route only
+        self.assertEqual(sorted(self.check((10, 2))), [11])
+        self.assertEqual(self.check((10, 0)), {})
+
+    def test_both_legs_without_points_need_only_one_listing(self):
+        self.assertIn("butts up to the switch", self.check((3, 0), (4, 0))[11])
+        self.assertNotIn(11, self.check((3, 0), (4, 0), (11, 0)))
+
+    def test_distant_track_alone_is_not_reported(self):
+        self.assertEqual(sorted(self.check((3, 0))), [11])
+
+    def test_unknown_route_is_skipped(self):
+        self.assertEqual(verify_industries(
+            [{"tracks": [{"route": 99, "section": 1, "direction": 0}]}], self.TOPOLOGY), [])
 
 
 if __name__ == "__main__":

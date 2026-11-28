@@ -61,7 +61,7 @@ ADDING TRACK TO AN INDUSTRY
 
 5. If another industry already uses a segment, choose "Keep both",
    "Move here" or "Cancel".
-6. Click "Save" (or press Ctrl+S).
+6. Click "Verify integrity" (see below), then "Save" (or press Ctrl+S).
 7. Reload the industry configuration in Run8 to see the change.
 
 To remove track: click the X beside it in the table, or select the segments on
@@ -80,8 +80,29 @@ A switch has two routes, so you must say which one the industry track uses.
 3. Press Add as usual. The track list shows "straight" or "diverging".
 To change the route of a switch already in the industry: pick the industry,
 click the switch and choose the other route. Its entry changes at once (Save to
-keep it). A switch is listed only once in an industry.
+keep it). A switch is listed once in an industry, except for BOTH below.
+BOTH: where the industry's track runs from the points of a switch through
+both of its routes, choose "Both". The switch is then listed twice. The button
+is greyed out until the industry (or your selection) has track on all three
+sides of the switch.
 Shift+drag and Ctrl+click never select a switch; click each one yourself.
+
+
+VERIFY INTEGRITY
+----------------
+Checks every industry for switches its track reaches without being lined for
+it. A switch is reported when:
+- the industry has track on the points side AND beyond a route, but the switch
+  is not listed, is listed for the other route, or is listed for only one of
+  two routes the track uses; or
+- industry track butts up to the switch and the switch is not listed (or is
+  listed for the other route).
+Many files stop at a switch on purpose, so you can untick "Include ... where
+track only stops at a switch" to hide those.
+Possible errors are listed at the top left and circled in red on the map.
+Click one to go to it. The list updates as you fix them; "Close" hides it.
+These are possible errors for you to judge; saving is not blocked. If you save
+without having checked your latest changes, the editor asks first.
 
 
 EDITING AN INDUSTRY
@@ -104,6 +125,7 @@ FILES
 New        Start an empty configuration.
 Open...    Open a .ind file.
 Save       Write the current file.
+Verify integrity  Check the switches before saving.
 Save As... Write to a new name. A safe way to experiment.
 
 When Save replaces a file, the editor keeps:
