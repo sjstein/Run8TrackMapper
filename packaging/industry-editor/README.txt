@@ -50,6 +50,7 @@ ADDING TRACK TO AN INDUSTRY
 2. Click an industry in the list, or click "+ Industry" to make a new one.
 3. Click track segments to select them (click again to deselect), or hold
    Shift and drag a box. Esc clears the selection.
+   Switches work differently - see SWITCHES below.
    To fill a run of track: click the first segment, then Ctrl+click one farther
    along. Everything between is selected. It stops before a switch, because the
    route could diverge there; click past the switch and repeat to carry on.
@@ -68,12 +69,30 @@ the map and click "Remove selected". Clicking one of the current industry's
 segments on the map highlights it in the table and scrolls to it.
 
 
+SWITCHES
+--------
+A switch has two routes, so you must say which one the industry track uses.
+1. Click the switch. A small box asks "Straight" or "Diverging", and both
+   routes are drawn on the map: blue for straight, pink for diverging. Point at
+   a button to make its route thicker.
+2. Click the route you want. A tick marks the selected route; click it again to
+   deselect.
+3. Press Add as usual. The track list shows "straight" or "diverging".
+To change the route of a switch already in the industry: pick the industry,
+click the switch and choose the other route. Its entry changes at once (Save to
+keep it). A switch is listed only once in an industry.
+Shift+drag and Ctrl+click never select a switch; click each one yourself.
+
+
 EDITING AN INDUSTRY
 -------------------
 - Name, Local symbol, Tag, and "Process cars in blocks".
-- Direction: each track entry has a value from 0 to 3. Its meaning is not
-  documented here. New entries use 0 unless you change the "direction" box
-  beside the Add button; compare with similar existing industries.
+- Direction: each track entry has a number.
+  On a switch, 0 or 1 means one route and 2 or 3 the other; the editor picks
+  the number from the route you choose, pointing the same way as the
+  neighbouring segments already in the industry.
+  On plain track it is 0 or 1, taken from the "direction" box beside the Add
+  button. What it changes in the simulator is not documented here.
 - Producer rules: one per car type, with loads or empties, hours, capacity,
   tags and filters. Use "+ Add rule for car type..." to add one. Separate tags
   or filters with commas.

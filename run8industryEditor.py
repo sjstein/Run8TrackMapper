@@ -28,7 +28,8 @@ import ind_file
 from config_parser import ConfigError, TileBasedConfig, parse_config
 from explore_signalHeadDb import SignalDatabase
 from explore_trackdb import TrackDatabase
-from region_extractor import extract_mileposts, extract_sections, extract_signals
+from region_extractor import (convert_run8_to_tile_coords, extract_mileposts,
+                              extract_sections, extract_signals)
 
 APP_DIR = Path(__file__).resolve().parent
 PAGE_FILE = APP_DIR / "industry_editor.html"
@@ -98,6 +99,32 @@ def merge_stacks(signals):
     return out
 
 
+def switch_legs(section, extracted, point):
+    """The two routes through a switch section, indexed as .ind directions are.
+
+    Leg 0 is the pair of nodes 0-1 and leg 1 the pair 2-3, so an industry entry
+    with direction d lies on leg d // 2. The pair holding the reverse-path node is
+    the diverging one; which pair that is varies from switch to switch.
+    point(node) gives the node's [y, x] map position. Returns None if the legs
+    cannot be told apart.
+    """
+    reverse = next((i // 2 for i, n in enumerate(section.nodes) if n.is_reverse_path), None)
+    if len(section.nodes) != 4 or reverse is None or not extracted.path_legs:
+        return None
+    legs = []
+    for pair in (0, 1):
+        diverging = pair == reverse
+        paths = [[[round(y, 2), round(x, 2)] for x, y in path]
+                 for path, is_diverging in zip(extracted.paths, extracted.path_legs)
+                 if path and bool(is_diverging) == diverging]
+        if not paths:
+            return None
+        legs.append({"paths": paths, "diverging": diverging,
+                     "len_ft": round(section.nodes[2 * pair].arcLen_meters * 3.28084, 1),
+                     "ends": [point(n) for n in section.nodes[2 * pair:2 * pair + 2]]})
+    return legs
+
+
 class TrackStore:
     """Per-region track geometry and signals, extracted on first request and cached."""
 
@@ -142,7 +169,11 @@ class TrackStore:
                 for r in self.regions.values()]
 
     def sections_json(self, prefix):
-        """Serialized [{id, paths: [[[y, x], ...]], len_ft, sw, shade, next}] for a region."""
+        """Serialized track for a region.
+
+        [{id, paths: [[[y, x], ...]], len_ft, sw, shade, next, ends | legs}]. ends are
+        the positions of nodes 0 and 1; switches carry legs (see switch_legs) instead.
+        """
         with self._lock:
             if prefix not in self._cache:
                 region = self.regions[prefix]
@@ -154,14 +185,30 @@ class TrackStore:
                 ids = {s.id for s in sections}
                 links = {t.index: sorted({n for n in t.next_section if n in ids and n != t.index})
                          for t in database.sections}
+                raw = {t.index: t for t in database.sections}
+
+                def point(node):
+                    x, y = convert_run8_to_tile_coords(
+                        node.position[0], node.position[2], node.tile_index,
+                        self.tile.home_tile, self.tile.tile_width, self.tile.tile_height)
+                    return [round(y, 2), round(x, 2)]
                 out = []
                 for s in sections:
                     paths = [[[round(y, 2), round(x, 2)] for x, y in p]
                              for p in s.paths if p]
-                    if paths:
-                        out.append({"id": s.id, "paths": paths, "len_ft": s.length_ft,
-                                    "sw": bool(s.is_switch), "shade": shades[s.id],
-                                    "next": links.get(s.id, [])})
+                    if not paths:
+                        continue
+                    entry = {"id": s.id, "paths": paths, "len_ft": s.length_ft,
+                             "sw": bool(s.is_switch), "shade": shades[s.id],
+                             "next": links.get(s.id, [])}
+                    legs = switch_legs(raw[s.id], s, point) if s.is_switch else None
+                    if legs:
+                        entry["legs"] = legs
+                        entry["len_ft"] = next(
+                            (g["len_ft"] for g in legs if not g["diverging"]), s.length_ft)
+                    else:
+                        entry["ends"] = [point(n) for n in raw[s.id].nodes[:2]]
+                    out.append(entry)
                 self._cache[prefix] = json.dumps(out, separators=(",", ":")).encode()
             return self._cache[prefix]
 

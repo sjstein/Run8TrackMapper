@@ -89,6 +89,10 @@ td a{ color:var(--accent); cursor:pointer; }
 html[data-theme="dark"] .milepost-label{ color:#eee;
   text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000; }
 
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{ background:var(--panel-bg); color:var(--panel-fg); }
+.route-chooser{ display:flex; flex-direction:column; gap:6px; min-width:190px; }
+.route-chooser button{ text-align:left; }
+
 #modal{ position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:5000; display:none;
   align-items:center; justify-content:center; }
 #modal .box{ background:var(--panel-bg); color:var(--panel-fg); border-radius:8px; padding:16px;
@@ -143,7 +147,7 @@ html[data-theme="dark"] .milepost-label{ color:#eee;
     <h4>Legend</h4>
     <div id="legend"></div>
     <h4>Mouse</h4>
-    <div class="muted">Click a segment to select / deselect.<br>Ctrl+click another to fill in between (stops at switches).<br>Shift+drag a box to select many.<br>Esc clears the selection.</div>
+    <div class="muted">Click a segment to select / deselect.<br>Click a switch to choose its straight or diverging route.<br>Ctrl+click another to fill in between (stops at switches).<br>Shift+drag a box to select many.<br>Esc clears the selection.</div>
   </div>
   <div id="selection-info" class="panel">
     <span id="selection-text">No segments selected</span>
@@ -171,6 +175,7 @@ const state = {
   current: null,              // industry object being edited
   detailFor: null,            // industry the detail pane was last drawn for
   selected: new Set(),        // "prefix:section", in click order
+  legs: new Map(),            // selected switches: key -> Set of chosen legs (0, 1)
   anchor: null,               // last clicked segment; Ctrl+click fills from here
   sections: new Map(),        // key -> {prefix, data, layer}
   loaded: new Map(),          // prefix -> L.layerGroup
@@ -294,18 +299,51 @@ map.setView([0, 0], -5);
 const trackWeight = () => Math.max(1.5, Math.min(7, 3.2 * Math.pow(2, map.getZoom()))) *
   $('thickness').value / 100;
 
-function styleFor(k) {
+// Switches: leg 0 is nodes 0-1 and leg 1 is nodes 2-3 (an entry with direction d
+// is on leg d >> 1). Which of the two diverges varies, so the server says.
+const isSwitch = (k) => !!(state.sections.has(k) && state.sections.get(k).data.legs);
+const legName = (k, leg) => state.sections.get(k).data.legs[leg].diverging ? 'diverging' : 'straight';
+const entryKey = (track) => key(track.route, track.section);
+// A "part" is what can be selected: a plain segment (leg null) or one switch route.
+const matchesPart = (track, k, leg) => entryKey(track) === k && (leg === null || track.direction >> 1 === leg);
+const onLeg = (ind, k, leg) => ind.tracks.some((track) => matchesPart(track, k, leg));
+const selectedParts = () => [...state.selected].flatMap((k) => isSwitch(k)
+  ? [...state.legs.get(k)].sort().map((leg) => ({k, leg}))
+  : [{k, leg: null}]);
+const pendingParts = (ind) => selectedParts().filter((p) => !ind || !onLeg(ind, p.k, p.leg));
+const isPicked = (track) => {
+  const k = entryKey(track);
+  return state.selected.has(k) && (!isSwitch(k) || state.legs.get(k).has(track.direction >> 1));
+};
+
+const RANK = {track: 0, switch: 0, industry: 1, current: 2, selected: 3};
+function familyFor(k, leg) {
+  if (state.selected.has(k) && (leg === null || state.legs.get(k).has(leg))) return 'selected';
+  const users = (state.usage.get(k) || []).filter((ind) => leg === null || onLeg(ind, k, leg));
+  if (state.current && users.includes(state.current)) return 'current';
+  if ($('opt-industries').checked && users.length) return 'industry';
+  return state.sections.get(k).data.sw ? 'switch' : 'track';
+}
+function styleFor(k, family) {
   const {data} = state.sections.get(k);
   const shade = $('opt-alternate').checked ? Math.min(data.shade, 2) : 0;
-  let family = data.sw ? 'switch' : 'track';
-  let extra = 0;
-  if ($('opt-industries').checked && state.usage.has(k)) family = 'industry';
-  if (state.current && (state.usage.get(k) || []).includes(state.current)) { family = 'current'; extra = 0.5; }
-  if (state.selected.has(k)) { family = 'selected'; extra = 1.5; }
+  const extra = family === 'selected' ? 1.5 : family === 'current' ? 0.5 : 0;
   return {color: PALETTE[family][shade], weight: trackWeight() + extra,
           opacity: $('opacity').value / 100, lineCap: 'butt'};
 }
-const restyle = (k) => { const s = state.sections.get(k); if (s) s.layer.setStyle(styleFor(k)); };
+function restyle(k) {
+  const section = state.sections.get(k);
+  if (!section) return;
+  if (!section.legLayers) { section.layer.setStyle(styleFor(k, familyFor(k, null))); return; }
+  const families = section.legLayers.map((layer, leg) => {
+    const family = familyFor(k, leg);
+    layer.setStyle(styleFor(k, family));
+    return family;
+  });
+  // The routes overlap near the points: keep the more important one on top.
+  const difference = RANK[families[1]] - RANK[families[0]];
+  if (difference) section.legLayers[difference > 0 ? 1 : 0].bringToFront();
+}
 const restyleAll = () => { for (const k of state.sections.keys()) restyle(k); };
 
 function sectionTooltip(k) {
@@ -314,8 +352,11 @@ function sectionTooltip(k) {
   const box = el('div', null, el('b', {textContent: 'Section ' + data.id}),
     el('div', {textContent: (region ? region.name : prefix) + ' (' + prefix + ')' + (data.sw ? ' - switch' : '')}),
     el('div', {textContent: data.len_ft.toFixed(0) + ' ft'}));
-  for (const ind of state.usage.get(k) || [])
-    box.append(el('div', {textContent: '• ' + ind.name + (ind.tag ? ' [' + ind.tag + ']' : '')}));
+  for (const ind of state.usage.get(k) || []) {
+    const routes = data.legs ? [0, 1].filter((leg) => onLeg(ind, k, leg)).map((leg) => legName(k, leg)) : [];
+    box.append(el('div', {textContent: '• ' + ind.name + (ind.tag ? ' [' + ind.tag + ']' : '') +
+      (routes.length ? ' - ' + routes.join(' and ') : '')}));
+  }
   return box;
 }
 
@@ -355,7 +396,7 @@ function delayedTooltip(layer, content) {
     }, TOOLTIP_DELAY_MS);
   });
   layer.on('mousemove', (e) => { at = e.latlng; placeTooltip(layer, at); });
-  layer.on('mouseout remove', cancel);
+  layer.on('mouseout remove click', cancel);
 }
 
 // ---------------------------------------------------------------- signals
@@ -533,6 +574,7 @@ async function setRegion(prefix, on) {
   const checkbox = document.querySelector('input[data-prefix="' + prefix + '"]');
   if (checkbox) checkbox.checked = on;
   if (!on) {
+    map.closePopup();
     const group = state.loaded.get(prefix);
     if (group) map.removeLayer(group);
     state.loaded.delete(prefix);
@@ -545,6 +587,7 @@ async function setRegion(prefix, on) {
       if (s.prefix !== prefix) continue;
       state.sections.delete(k);
       state.selected.delete(k);          // never keep an invisible selection
+      state.legs.delete(k);
     }
     renderLabels(); renderDetail(); updateSelectionInfo();
     return;
@@ -558,11 +601,14 @@ async function setRegion(prefix, on) {
     if (state.loaded.get(prefix) !== group) return;   // switched off meanwhile
     for (const data of sections) {
       const k = key(prefix, data.id);
-      const layer = L.polyline(data.paths, {renderer});
-      state.sections.set(k, {prefix, data, layer});
-      layer.setStyle(styleFor(k));
+      // A switch is drawn one line per route, so the chosen one can be coloured.
+      const legLayers = data.legs ? data.legs.map((g) => L.polyline(g.paths, {renderer})) : null;
+      const layer = legLayers ? L.featureGroup(legLayers) : L.polyline(data.paths, {renderer});
+      state.sections.set(k, {prefix, data, layer, legLayers});
+      restyle(k);
       layer.on('click', (e) => {
-        if (e.originalEvent.ctrlKey || e.originalEvent.metaKey) fillSelect(k);
+        if (legLayers) chooseRoute(k, e.latlng);
+        else if (e.originalEvent.ctrlKey || e.originalEvent.metaKey) fillSelect(k);
         else toggleSelect(k);
       });
       delayedTooltip(layer, () => sectionTooltip(k));
@@ -659,12 +705,17 @@ document.addEventListener('mouseup', (e) => {
   drag = null;
   if (!moved) return;          // a Shift+click falls through to the normal toggle
   suppressClickUntil = Date.now() + 200;
+  let switches = 0;
   for (const [k, s] of state.sections) {
     if (!box.intersects(s.layer.getBounds())) continue;
     const hit = s.data.paths.some((p) => p.some((pt, i) => i && segmentHitsBox(p[i - 1], pt, box)));
-    if (hit) { state.selected.add(k); restyle(k); }
+    if (!hit) continue;
+    if (s.data.legs) { if (!state.selected.has(k)) switches++; continue; }
+    state.selected.add(k);
+    restyle(k);
   }
   selectionChanged();
+  if (switches) status(switches + ' switch(es) in the box not selected - click each to choose its route');
 });
 
 // ---------------------------------------------------------------- selection
@@ -679,9 +730,117 @@ function toggleSelect(k) {
 // If a just-selected segment is in the current industry, bring its row into view.
 function showInList(k) {
   if (!state.selected.has(k)) return;
-  const row = document.querySelector('#track-list tr[data-key="' + k + '"]');
+  const row = document.querySelector('#track-list tr.picked[data-key="' + k + '"]');
   if (row) row.scrollIntoView({block: 'nearest'});
 }
+// ---------------------------------------------------------------- switch routes
+// A switch is only ever selected by clicking it and saying which route is meant.
+const ROUTE_COLORS = {straight: '#00b8e6', diverging: '#ff00c8'};
+let chooser = null;
+
+// The route's own leg plus some of the track beyond it: the legs themselves are
+// barely a metre or two apart, so this is what shows where each one goes.
+function routeLines(k, leg) {
+  const {prefix, data} = state.sections.get(k);
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.8;
+  const tips = (paths) => paths.flatMap((p) => [p[0], p[p.length - 1]]);
+  const otherTips = tips(data.legs[1 - leg].paths);
+  let from = tips(data.legs[leg].paths).find((p) => !otherTips.some((q) => near(p, q)));
+  const lines = [...data.legs[leg].paths];
+  let previous = null, section = data, metres = 0;
+  while (from && metres < 80) {
+    const id = section.next.find((n) => n !== previous && n !== data.id && state.sections.has(key(prefix, n)) &&
+      tips(state.sections.get(key(prefix, n)).data.paths).some((p) => near(p, from)));
+    if (id === undefined) break;
+    const next = state.sections.get(key(prefix, id)).data;
+    if (next.legs) break;
+    lines.push(...next.paths);
+    from = tips(next.paths).find((p) => !near(p, from));
+    metres += next.len_ft * 0.3048;
+    previous = section.id;
+    section = next;
+  }
+  return lines;
+}
+
+function chooseRoute(k, latlng) {
+  if (Date.now() < suppressClickUntil) return;
+  map.closePopup();
+  const {data} = state.sections.get(k);
+  const preview = L.layerGroup().addTo(map);
+  const lines = data.legs.map((g, leg) => L.polyline(routeLines(k, leg), {renderer, interactive: false,
+    color: ROUTE_COLORS[legName(k, leg)], weight: trackWeight() + 2, opacity: 0.9}).addTo(preview));
+  const emphasise = (leg, on) => {
+    lines[leg].setStyle({weight: trackWeight() + (on ? 6 : 2)});
+    if (on) lines[leg].bringToFront();
+  };
+  const order = data.legs[0].diverging ? [1, 0] : [0, 1];      // Straight first
+  const buttons = order.map((leg) => {
+    const name = legName(k, leg);
+    const chosen = state.legs.has(k) && state.legs.get(k).has(leg);
+    const button = el('button', {onclick: () => toggleLeg(k, leg),
+      onmouseenter: () => emphasise(leg, true), onmouseleave: () => emphasise(leg, false)},
+      el('span', {className: 'swatch', style: 'background:' + ROUTE_COLORS[name]}),
+      ' ' + (chosen ? '✓ ' : '') + name[0].toUpperCase() + name.slice(1));
+    button.dataset.route = name;
+    return button;
+  });
+  chooser = L.popup({autoPanPaddingTopLeft: [20, 20], autoPanPaddingBottomRight: [260, 20]})
+    .setLatLng(latlng)
+    .setContent(el('div', {className: 'route-chooser'},
+      el('b', {textContent: 'Switch ' + data.id + ': which route?'}), ...buttons));
+  chooser.on('remove', () => preview.remove());
+  chooser.openOn(map);
+}
+
+// A switch is listed once per industry, so choosing the other route for one the
+// current industry already has changes that entry rather than adding another.
+async function toggleLeg(k, leg) {
+  map.closePopup();
+  const ind = state.current;
+  const reroute = !!ind && ind.tracks.some((track) => entryKey(track) === k) && !onLeg(ind, k, leg);
+  if (reroute && !await addSelectedTracks(ind, [{k, leg}])) return;
+  // One route at a time: picking the chosen one again deselects the switch.
+  if (!reroute && state.legs.has(k) && state.legs.get(k).has(leg)) {
+    state.legs.delete(k);
+    state.selected.delete(k);
+  } else {
+    state.legs.set(k, new Set([leg]));
+    state.selected.add(k);
+  }
+  state.anchor = null;                   // a fill cannot start from a switch
+  restyle(k);
+  selectionChanged();
+  showInList(k);
+}
+
+// Node positions give each direction value a heading: from node d to the other end.
+function heading(k, direction) {
+  const {data} = state.sections.get(k);
+  const ends = data.legs ? (data.legs[direction >> 1] || {}).ends : data.ends;
+  if (!ends || ends.length < 2) return null;
+  const from = ends[direction & 1], to = ends[1 - (direction & 1)];
+  return [to[0] - from[0], to[1] - from[1]];
+}
+// The value on another route that points the same way as the old one did.
+function sameWay(k, leg, direction) {
+  const was = heading(k, direction), now = heading(k, 2 * leg);
+  return 2 * leg + (was && now && was[0] * now[0] + was[1] * now[1] < 0 ? 1 : 0);
+}
+// Of a route's two values, take the one running the same way as the neighbouring
+// segments in the industry; with none to compare, follow the direction box.
+function switchDirection(ind, k, leg, undecided) {
+  const {prefix, data} = state.sections.get(k);
+  const mine = heading(k, 2 * leg);
+  let score = 0;
+  for (const track of ind.tracks) {
+    if (undecided.has(track) || track.route !== prefix || !data.next.includes(track.section)) continue;
+    const other = state.sections.has(entryKey(track)) && heading(entryKey(track), track.direction);
+    if (mine && other) score += Math.sign(mine[0] * other[0] + mine[1] * other[1]);
+  }
+  return 2 * leg + (score > 0 ? 0 : score < 0 ? 1 : state.newDirection & 1);
+}
+
 // Shortest chain of linked section keys from one segment to another, or null.
 // Links never cross regions.
 function trackPath(from, to) {
@@ -715,7 +874,7 @@ function fillSelect(k) {
   let reached = from;
   for (const next of path.slice(1)) {
     if (state.sections.get(next).data.sw) {
-      status('Stopped at the switch (section ' + state.sections.get(next).data.id + ')');
+      status('Stopped at the switch (section ' + state.sections.get(next).data.id + ') - click it to choose a route');
       break;
     }
     state.selected.add(next);
@@ -730,6 +889,7 @@ function clearSelection() {
   state.anchor = null;
   const old = [...state.selected];
   state.selected.clear();
+  state.legs.clear();
   old.forEach(restyle);
   selectionChanged();
 }
@@ -737,7 +897,11 @@ function selectionChanged() { updateSelectionInfo(); renderDetail(); }
 function updateSelectionInfo() {
   const n = state.selected.size;
   let feet = 0;
-  for (const k of state.selected) feet += state.sections.has(k) ? state.sections.get(k).data.len_ft : 0;
+  for (const k of state.selected) {
+    if (!state.sections.has(k)) continue;
+    const {data} = state.sections.get(k);
+    feet += data.legs ? data.legs[[...state.legs.get(k)][0]].len_ft : data.len_ft;
+  }
   $('selection-text').textContent = n
     ? n + ' segment' + (n > 1 ? 's' : '') + ' selected, ' + Math.round(feet).toLocaleString() + ' ft '
     : 'No segments selected ';
@@ -769,6 +933,7 @@ function tracksChanged() {
   markDirty(); rebuildUsage(); restyleAll(); renderLabels(); renderList(); renderDetail();
 }
 function setDocument(doc, path, mtime) {
+  map.closePopup();
   Object.assign(state, {doc, path, mtime, dirty: false, current: null});
   state.shownRules.clear();
   rebuildUsage(); restyleAll(); renderLabels(); renderList(); renderDetail(); updateFileBar();
@@ -806,8 +971,7 @@ async function save(path, mtime, force) {
 // save drop them silently. Returns false if the save should not go ahead.
 async function resolveSelection() {
   const ind = state.current;
-  const have = new Set(ind ? ind.tracks.map((t) => key(t.route, t.section)) : []);
-  const pending = [...state.selected].filter((k) => !have.has(k)).length;
+  const pending = pendingParts(ind).length;
   if (!pending) return true;
   const buttons = [['Cancel', null], ['Save without them', 'skip', !ind]];
   if (ind) buttons.push(['Add to this industry and save', 'add', true]);
@@ -852,6 +1016,7 @@ function renderList() {
   list.scrollTop = scroll;
 }
 async function selectIndustry(ind, zoom) {
+  map.closePopup();
   state.current = ind;
   state.shownRules.clear();
   restyleAll(); renderList(); renderDetail(); renderLabels();
@@ -883,42 +1048,65 @@ async function deleteIndustry(ind) {
 }
 
 // Add the map selection to an industry, asking first if other industries use any of it.
-async function addSelectedTracks(ind) {
-  const have = new Set(ind.tracks.map((t) => key(t.route, t.section)));
-  const adding = [...state.selected].filter((k) => !have.has(k));
+// `only` limits this to the given parts and leaves the rest of the selection alone.
+async function addSelectedTracks(ind, only) {
+  const adding = only || pendingParts(ind);
   if (!adding.length) { status('Those segments are already in this industry'); return false; }
-  const conflicts = new Map();   // other industry -> [key]
-  for (const k of adding)
-    for (const other of state.usage.get(k) || [])
-      if (other !== ind) conflicts.set(other, [...(conflicts.get(other) || []), k]);
+  const conflicts = new Map();   // other industry -> [part]
+  for (const part of adding)
+    for (const other of state.usage.get(part.k) || [])
+      if (other !== ind && onLeg(other, part.k, part.leg))
+        conflicts.set(other, [...(conflicts.get(other) || []), part]);
   let choice = 'keep';
   if (conflicts.size) {
+    const label = (p) => p.k.replace(':', ' / ') + (p.leg === null ? '' : ' (' + legName(p.k, p.leg) + ')');
     const body = el('div', null, el('div', {textContent: 'Some selected segments already belong to other industries:'}));
-    for (const [other, keys] of conflicts)
+    for (const [other, parts] of conflicts)
       body.append(el('div', {style: 'margin-top:6px'}, el('b', {textContent: other.name + (other.tag ? ' [' + other.tag + ']' : '')}),
-        el('div', {className: 'muted', textContent: 'Sections: ' + keys.map((k) => k.replace(':', ' / ')).join(', ')})));
+        el('div', {className: 'muted', textContent: 'Sections: ' + parts.map(label).join(', ')})));
     choice = await showModal('Segments already in use', body,
       [['Cancel', null], ['Move here', 'move'], ['Keep both', 'keep', true]]);
     if (!choice || !state.doc.industries.includes(ind)) return false;
   }
-  if (choice === 'move') {
-    const moving = new Set(adding);
-    for (const other of conflicts.keys())
-      other.tracks = other.tracks.filter((t) => !moving.has(key(t.route, t.section)));
+  if (choice === 'move')
+    for (const [other, parts] of conflicts)
+      other.tracks = other.tracks.filter((track) => !parts.some((p) => matchesPart(track, p.k, p.leg)));
+
+  const switches = new Map();    // new switch entry -> part, direction still to be set
+  let rerouted = 0;
+  for (const part of adding) {
+    const [route, section] = part.k.split(':').map(Number);
+    const existing = part.leg !== null && ind.tracks.find((track) => entryKey(track) === part.k);
+    if (existing) {              // listed already, on the other route
+      existing.direction = sameWay(part.k, part.leg, existing.direction);
+      rerouted++;
+      continue;
+    }
+    const track = {reserved: 1, route, section, direction: state.newDirection};
+    ind.tracks.push(track);
+    if (part.leg !== null) switches.set(track, part);
   }
-  for (const k of adding) {
-    const [route, section] = k.split(':').map(Number);
-    ind.tracks.push({reserved: 1, route, section, direction: state.newDirection});
+  // Those next to track already placed go first, so a run of switches follows on.
+  const placed = (track) => ind.tracks.some((o) => !switches.has(o) && o.route === track.route &&
+    state.sections.get(entryKey(track)).data.next.includes(o.section));
+  while (switches.size) {
+    const track = [...switches.keys()].find(placed) || switches.keys().next().value;
+    const part = switches.get(track);
+    track.direction = switchDirection(ind, part.k, part.leg, switches);
+    switches.delete(track);
   }
-  clearSelection();
+  if (!only) clearSelection();
   tracksChanged();
-  status('Added ' + adding.length + ' segment(s) to ' + ind.name);
+  const added = adding.length - rerouted;
+  status([added ? 'Added ' + added + ' segment(s) to ' + ind.name : '',
+          rerouted ? 'Changed the route of ' + rerouted + ' switch(es) in ' + ind.name : '']
+    .filter(Boolean).join('. '));
   return true;
 }
 
 // ---------------------------------------------------------------- detail pane
-function directionSelect(value, onChange) {
-  const options = [...new Set([0, 1, 2, 3, value])].sort((a, b) => a - b);
+function directionSelect(value, values, onChange) {
+  const options = [...new Set([...values, value])].sort((a, b) => a - b);
   const select = el('select', {onchange: () => onChange(Number(select.value))},
     ...options.map((v) => el('option', {value: v, textContent: v})));
   select.value = value;
@@ -982,19 +1170,19 @@ function renderDetail() {
     onchange: () => { ind.blocks = blocks.checked ? 1 : 0; markDirty(); }});
 
   // Only segments the industry does not have yet can be added.
-  const have = new Set(ind.tracks.map((t) => key(t.route, t.section)));
-  const selectedCount = [...state.selected].filter((k) => !have.has(k)).length;
+  const selectedCount = pendingParts(ind).length;
   const addRow = el('div', {className: 'field'},
     el('button', {className: 'primary', disabled: !selectedCount,
       textContent: 'Add ' + (selectedCount || '') + ' selected segment' + (selectedCount === 1 ? '' : 's'),
       onclick: () => addSelectedTracks(ind)}),
-    el('span', {className: 'muted', textContent: 'direction'}),
-    directionSelect(state.newDirection, (v) => { state.newDirection = v; }));
+    el('span', {className: 'muted', textContent: 'direction',
+      title: 'For plain track. A switch gets its value from the route you choose.'}),
+    directionSelect(state.newDirection, [0, 1], (v) => { state.newDirection = v; }));
 
-  const inSelection = ind.tracks.filter((t) => state.selected.has(key(t.route, t.section))).length;
+  const inSelection = ind.tracks.filter(isPicked).length;
   const trackButtons = el('div', {className: 'field'},
     el('button', {textContent: 'Remove selected (' + inSelection + ')', disabled: !inSelection, onclick: () => {
-      ind.tracks = ind.tracks.filter((t) => !state.selected.has(key(t.route, t.section)));
+      ind.tracks = ind.tracks.filter((t) => !isPicked(t));
       clearSelection(); tracksChanged();
     }}),
     el('button', {textContent: 'Zoom to', disabled: !ind.tracks.length, onclick: () => selectIndustry(ind, true)}));
@@ -1005,18 +1193,28 @@ function renderDetail() {
     const k = key(track.route, track.section);
     const region = state.regions.find((r) => r.prefix === track.route);
     const missing = state.loaded.has(track.route) && !state.sections.has(k);
-    const row = el('tr', {className: state.selected.has(k) ? 'picked' : ''},
+    const route = isSwitch(k) ? legName(k, track.direction >> 1 ? 1 : 0) : '';
+    const row = el('tr', {className: isPicked(track) ? 'picked' : ''},
       el('td', {textContent: region ? region.name : 'Route ' + track.route}),
       el('td', null, el('a', {textContent: track.section + (missing ? ' (not found)' : ''), onclick: async () => {
         if (region && region.available) await setRegion(region.prefix, true);
         fitKeys([k]);
       }})),
-      el('td', null, directionSelect(track.direction, (v) => { track.direction = v; markDirty(); })),
+      el('td', null, directionSelect(track.direction, route || (state.sections.get(k) || {data: {sw: true}}).data.sw
+          ? [0, 1, 2, 3] : [0, 1], (v) => { track.direction = v; tracksChanged(); }),
+        route ? el('span', {className: 'muted', textContent: ' ' + route}) : null),
       el('td', null, el('button', {textContent: '✕', title: 'Remove segment', onclick: () => {
         ind.tracks.splice(ind.tracks.indexOf(track), 1);
         // Deselect too, or Save would warn that this segment "has not been added".
         // (A section can be listed twice, with different directions.)
-        if (!ind.tracks.some((t) => key(t.route, t.section) === k)) state.selected.delete(k);
+        const leg = isSwitch(k) ? track.direction >> 1 : null;
+        if (!onLeg(ind, k, leg)) {
+          if (leg === null) state.selected.delete(k);
+          else if (state.legs.has(k)) {
+            state.legs.get(k).delete(leg);
+            if (!state.legs.get(k).size) { state.legs.delete(k); state.selected.delete(k); }
+          }
+        }
         updateSelectionInfo();
         tracksChanged();
       }})));
@@ -1064,7 +1262,11 @@ function search() {
       if (!state.sections.has(k)) continue;
       const region = state.regions.find((r) => r.prefix === prefix);
       results.push(el('div', {textContent: 'Section ' + text + ' - ' + region.name, onclick: () => {
-        fitKeys([k]); state.selected.add(k); restyle(k); selectionChanged();
+        fitKeys([k]);
+        if (isSwitch(k)) {
+          const path = state.sections.get(k).data.paths[0];
+          chooseRoute(k, L.latLng(path[0]));
+        } else { state.selected.add(k); restyle(k); selectionChanged(); }
       }}));
     }
   }
@@ -1125,7 +1327,9 @@ document.addEventListener('keydown', (e) => {
     if (document.activeElement) document.activeElement.blur();  // commit the field being typed in
     if (state.doc && !modalClose) saveCurrent();
   } else if (e.key === 'Escape') {
-    if (modalClose) closeModal(null); else clearSelection();
+    if (modalClose) closeModal(null);
+    else if (chooser && chooser.isOpen()) map.closePopup();
+    else clearSelection();
   }
 });
 window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });

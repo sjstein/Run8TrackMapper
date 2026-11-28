@@ -783,7 +783,19 @@ python run8industryEditor.py <config.ini> [--industry-file FILE] [--port 8010] [
   version-1 producer records (no filter list; the stock SouthernCA `Config.ind`). Do **not** use
   `r8lib`'s industry classes for writing: they re-split space-delimited tags on load and cannot
   read version-1 records.
-- New track entries get reserved=1 and the chosen direction (0-3, meaning unknown; default 0).
+- New track entries get reserved=1. **`direction` is a node index in the section** (inferred from
+  the shipped files plus in-sim observation of A-Line switches 2618 / 2698): on a switch, 0-1 =
+  the leg of nodes 0-1 and 2-3 = the leg of nodes 2-3 (`direction >> 1`); the pair holding
+  `is_reverse_path` is the diverging leg, and it can be either pair. The low bit is which way
+  along the track the entry points (effect in the sim unknown). Plain track uses only 0/1 (the
+  Add row's dropdown, default 0). Leg far ends are not fixed node numbers.
+- **Switch routes:** a switch is only selected by clicking it and choosing Straight / Diverging in
+  the popup (`chooseRoute`); box select and Ctrl+click fill skip switches. The server sends `legs`
+  per switch (`switch_legs`), the page keeps the choice in `state.legs`, and `switchDirection`
+  takes the low bit from neighbouring segments already in the industry.
+  The editor lists a switch once per industry: choosing the other route for one already there
+  changes that entry's direction at once (`sameWay` keeps it pointing the same way). Files that
+  already list a switch twice are left as they are.
   New industries get one blank producer rule per car type, matching existing files.
 - Saves are atomic, keep `<file>.bak` (previous) and `<file>.orig` (first-ever), and ask before
   overwriting a file that changed on disk. The server binds to 127.0.0.1 only and requires a
