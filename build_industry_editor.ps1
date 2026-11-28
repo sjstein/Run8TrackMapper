@@ -1,5 +1,5 @@
 # Build dist\Run8IndustryEditor-<version>.zip. Run from anywhere, on Windows.
-param([string]$Version = '0.1.7')
+param([string]$Version = '0.1.8')
 
 Set-Location -Path $PSScriptRoot
 function Fail($msg) { Write-Host "ERROR: $msg" -ForegroundColor Red; exit 1 }
