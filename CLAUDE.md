@@ -753,6 +753,64 @@ overridden).
   - Signal legend: Shows Absolute vs Intermediate signal types
   - Tile legend: Shows Normal vs Re-aligned tile boundaries
 
+### run8industryEditor (industry configuration editor)
+A separate browser tool for editing Run8 `*.ind` files: pick track segments on the map and
+assign them to industries.
+```bash
+python run8industryEditor.py <config.ini> [--industry-file FILE] [--port 8010] [--no-browser]
+```
+- **Packaging:** `.\build_industry_editor.ps1 [-Version x.y.z]` builds
+  `dist/Run8IndustryEditor-<version>.zip` (PyInstaller, `run8industryeditor.spec`). The recipient
+  files are in `packaging/industry-editor/` (quick guide, SoCal / Southeast configs with default
+  Run8 paths and no local ones); update those configs when route lists change.
+- **Files:** `run8industryEditor.py` (stdlib server + track extraction), `industry_editor.html`
+  (UI, uses the vendored Leaflet), `ind_file.py` (format), `test_ind_file.py`.
+- Uses the Mapper's config (regions, `route_prefix`, `[tile_grid]`) and `extract_sections` in
+  tile-world metres on a blank `CRS.Simple` map. No base maps, switch positions or trains.
+- Optional **Signals** overlay (off by default, Absolute/Intermediate filter): the Mapper's
+  circle+T glyph without live aspects, using `[signals]` and the `[colors] signal_*` settings.
+  The segment tooltip appears after 1.5 s (`TOOLTIP_DELAY_MS`).
+- Optional **Mileposts** overlay (off by default): `extract_mileposts` over each region's
+  `MilepostDatabase.r8` (`/api/mileposts`), drawn in view at zoom >= `MILEPOST_MIN_ZOOM`.
+  Only the editor shows mileposts; the Mapper still does not.
+- Touching segments get different shades (`assign_shades`, endpoint adjacency).
+- Optional **segment hash marks** (`findJoints` / `drawHashMarks`): a tick where two
+  `next`-linked sections meet, drawn only in view and at zoom >= `HASH_MIN_ZOOM`.
+- **Ctrl+click auto-fill** (`fillSelect` / `trackPath`): selects from the last clicked segment to
+  the Ctrl+clicked one along the track DB's `next_section` links (sent as `next`), stopping
+  before the first switch section. Within one region only.
+- **`ind_file.py` is lossless** (`dumps(loads(b)) == b` on every stock and DLC file) and reads
+  version-1 producer records (no filter list; the stock SouthernCA `Config.ind`). Do **not** use
+  `r8lib`'s industry classes for writing: they re-split space-delimited tags on load and cannot
+  read version-1 records.
+- New track entries get reserved=1. **`direction` is a node index in the section** (inferred from
+  the shipped files plus in-sim observation of A-Line switches 2618 / 2698): on a switch, 0-1 =
+  the leg of nodes 0-1 and 2-3 = the leg of nodes 2-3 (`direction >> 1`); the pair holding
+  `is_reverse_path` is the diverging leg, and it can be either pair. The low bit is which way
+  along the track the entry points (effect in the sim unknown). Plain track uses only 0/1 (the
+  Add row's dropdown, default 0). Leg far ends are not fixed node numbers.
+- **Switch routes:** a switch is only selected by clicking it and choosing Straight / Diverging in
+  the popup (`chooseRoute`); box select and Ctrl+click fill skip switches. The server sends `legs`
+  per switch (`switch_legs`), the page keeps the choice in `state.legs`, and `switchDirection`
+  takes the low bit from neighbouring segments already in the industry.
+  The editor lists a switch once per industry: choosing the other route for one already there
+  changes that entry's direction at once (`sameWay` keeps it pointing the same way). The one
+  exception is **Both** (two entries), enabled only where the industry plus the selection has
+  track on all three sides (`bothAllowed`). Existing double listings are left as they are.
+- **Verify integrity** (`verify_industries`, `POST /api/verify`): per industry, a switch with its
+  track beyond the points side AND beyond a leg must be listed on that leg (both legs = both
+  entries). Looks through up to `MAX_SWITCH_RUN` back-to-back switches; plain track outside the
+  industry ends the search. Track directly butting up to a switch (a listed switch counts, on its
+  listed route) also needs it listed: on that leg if it meets one leg, on either route if it meets
+  the points side or both legs without it. Issues where the track merely stops at an unlisted
+  switch carry `ends` - very common in shipped files, so the page sorts them last and can hide
+  them. Sides come from node positions (`switch_sides`), not node numbers. Results list + red
+  circles, re-run after edits; Save offers to verify unchecked changes.
+  New industries get one blank producer rule per car type, matching existing files.
+- Saves are atomic, keep `<file>.bak` (previous) and `<file>.orig` (first-ever), and ask before
+  overwriting a file that changed on disk. The server binds to 127.0.0.1 only and requires a
+  per-run token on every API call, since it reads and writes local files.
+
 ### util/explore_trackdb.py
 **Status:** Working - core library
 - Parses Run8 .r8 track database files
